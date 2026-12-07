@@ -1,6 +1,7 @@
 """Load and validate the TOML configuration file."""
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass
 from datetime import date, time
@@ -59,10 +60,14 @@ class LoginConfig:
 
 @dataclass(frozen=True)
 class RequestConfig:
-    """Random pause inserted between consecutive booking-phase requests."""
+    """Shared HTTP pacing and explicit rate-limit retry policy."""
 
-    delay_min_seconds: float
-    delay_max_seconds: float
+    delay_min_seconds: float = 0.1
+    delay_max_seconds: float = 0.5
+    min_interval_seconds: float = 1.1
+    rate_limit_max_retries: int = 3
+    backoff_initial_seconds: float = 4.0
+    backoff_max_seconds: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -211,7 +216,18 @@ def _parse_request(section: Mapping[str, Any]) -> RequestConfig:
     delay_max = _non_negative_float(section, "delay_max_seconds", 0.5, "request")
     if delay_min > delay_max:
         raise ConfigError("request.delay_min_seconds must be <= request.delay_max_seconds")
-    return RequestConfig(delay_min_seconds=delay_min, delay_max_seconds=delay_max)
+    initial = _non_negative_float(section, "backoff_initial_seconds", 4.0, "request")
+    maximum = _non_negative_float(section, "backoff_max_seconds", 30.0, "request")
+    if not 0 < initial <= maximum:
+        raise ConfigError("request.backoff_initial_seconds must be > 0 and <= request.backoff_max_seconds")
+    return RequestConfig(
+        delay_min_seconds=delay_min,
+        delay_max_seconds=delay_max,
+        min_interval_seconds=_non_negative_float(section, "min_interval_seconds", 1.1, "request"),
+        rate_limit_max_retries=_non_negative_int(section, "rate_limit_max_retries", 3, "request"),
+        backoff_initial_seconds=initial,
+        backoff_max_seconds=maximum,
+    )
 
 
 def _require_str(section: Mapping[str, Any], key: str, prefix: str) -> str:
@@ -237,8 +253,8 @@ def _number(section: Mapping[str, Any], key: str, default: float, prefix: str) -
 
 def _non_negative_float(section: Mapping[str, Any], key: str, default: float, prefix: str) -> float:
     value = float(_number(section, key, default, prefix))
-    if value < 0:
-        raise ConfigError(f"{prefix}.{key} must be >= 0")
+    if not math.isfinite(value) or value < 0:
+        raise ConfigError(f"{prefix}.{key} must be finite and >= 0")
     return value
 
 

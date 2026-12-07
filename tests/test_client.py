@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import parse_qs
 
 import pytest
@@ -6,12 +6,21 @@ import responses
 
 from teamweb_booker.client import ApiError, ReserveForm, SessionExpiredError, TeamwebClient
 from teamweb_booker.models import Slot, parse_hhmm
+from teamweb_booker.scheduler import TAIPEI
+
+from .fakes import FakeClock
 
 BASE = "https://teamweb.sporetrofit.com"
 API = f"{BASE}/api/getRequestData.php"
 CONFIRM = f"{BASE}/Location/LocationSubList/LocationSub/Reserve/confirm.php"
 DAY = date(2026, 12, 10)
 SLOT = Slot("HKBadmintonA", parse_hhmm("19:00"), parse_hhmm("20:00"))
+
+
+@pytest.fixture(autouse=True)
+def virtual_transport_clock(monkeypatch):
+    clock = FakeClock(datetime(2026, 12, 7, tzinfo=TAIPEI))
+    monkeypatch.setattr("teamweb_booker.client.SystemClock", lambda: clock)
 
 
 def body_of(call) -> dict[str, str]:

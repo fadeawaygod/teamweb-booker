@@ -14,6 +14,8 @@ MAX_SLEEP_STEP_SECONDS = 30.0
 class Clock(Protocol):
     def now(self) -> datetime: ...
 
+    def monotonic(self) -> float: ...
+
     def sleep(self, seconds: float) -> None: ...
 
 
@@ -24,6 +26,9 @@ class RandomSource(Protocol):
 class SystemClock:
     def now(self) -> datetime:
         return datetime.now(TAIPEI)
+
+    def monotonic(self) -> float:
+        return _time.monotonic()
 
     def sleep(self, seconds: float) -> None:
         _time.sleep(seconds)

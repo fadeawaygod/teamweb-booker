@@ -11,13 +11,18 @@ from teamweb_booker.models import Slot
 class FakeClock:
     def __init__(self, start: datetime) -> None:
         self.current = start
+        self.elapsed = 0.0
         self.sleeps: list[float] = []
 
     def now(self) -> datetime:
         return self.current
 
+    def monotonic(self) -> float:
+        return self.elapsed
+
     def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
+        self.elapsed += seconds
         self.current += timedelta(seconds=seconds)
 
 

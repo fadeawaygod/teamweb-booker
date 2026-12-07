@@ -3,14 +3,23 @@ from __future__ import annotations
 
 import html
 import json
+import logging
+import math
+import random
 import re
 from dataclasses import dataclass
 from datetime import date
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import requests
 
+from .config import RequestConfig
 from .models import Slot, parse_time_range
+from .scheduler import MAX_SLEEP_STEP_SECONDS, Clock, RandomSource, SystemClock
+
+logger = logging.getLogger(__name__)
+RATE_LIMIT_MESSAGE = "請登入以獲得更佳體驗"
 
 DEFAULT_BASE_URL = "https://teamweb.sporetrofit.com"
 DEFAULT_TIMEOUT_SECONDS = 10.0
@@ -42,6 +51,10 @@ class ApiError(RuntimeError):
 
 class SessionExpiredError(ApiError):
     """Raised when the server reports the session is not logged in."""
+
+
+class RateLimitError(ApiError):
+    """Explicit rate limiting persisted after the transport retry budget."""
 
 
 @dataclass(frozen=True)
@@ -82,11 +95,20 @@ class TeamwebClient:
         session: requests.Session | None = None,
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        *,
+        request_config: RequestConfig | None = None,
+        clock: Clock | None = None,
+        rng: RandomSource | None = None,
     ) -> None:
         self._session = session or requests.Session()
         self._session.headers["User-Agent"] = USER_AGENT
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._request_config = request_config or RequestConfig()
+        self._clock = clock or SystemClock()
+        self._rng = rng or random.SystemRandom()
+        self._last_request_at: float | None = None
+        self._cooldown_until = 0.0
 
     # ---- authentication -------------------------------------------------
 
@@ -254,15 +276,56 @@ class TeamwebClient:
         return _json(self._post(API_PATH, data=data, referer=referer))
 
     def _get(self, path: str) -> requests.Response:
-        response = self._session.get(self._url(path), timeout=self._timeout)
-        response.raise_for_status()
-        return response
+        return self._request("GET", path)
 
     def _post(self, path: str, data: dict[str, str], referer: str | None = None) -> requests.Response:
         headers = {"Origin": self._base_url, "Referer": referer or self._url("/")}
-        response = self._session.post(self._url(path), data=data, headers=headers, timeout=self._timeout)
-        response.raise_for_status()
-        return response
+        return self._request("POST", path, data=data, headers=headers)
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        """Retry explicit rejections only; timeouts and other failures propagate."""
+        policy = self._request_config
+        backoff = policy.backoff_initial_seconds
+        for attempt in range(policy.rate_limit_max_retries + 1):
+            self._wait_before_request()
+            response = self._session.request(method, self._url(path), timeout=self._timeout, **kwargs)
+            if not _is_rate_limited(response):
+                response.raise_for_status()
+                return response
+            delay = max(backoff, self._retry_after(response))
+            self._cooldown_until = self._clock.monotonic() + delay
+            response.close()
+            logger.warning(
+                "Rate limited: %s %s; cooldown %.2fs (attempt %d/%d)",
+                method, path, delay, attempt + 1, policy.rate_limit_max_retries + 1,
+            )
+            if attempt == policy.rate_limit_max_retries:
+                break
+            backoff = min(backoff * 2, policy.backoff_max_seconds)
+        raise RateLimitError(f"Rate limit retry budget exhausted: {method} {path}")
+
+    def _wait_before_request(self) -> None:
+        policy = self._request_config
+        ready_at = max(
+            self._clock.monotonic() + self._rng.uniform(policy.delay_min_seconds, policy.delay_max_seconds),
+            self._cooldown_until,
+        )
+        if self._last_request_at is not None:
+            ready_at = max(ready_at, self._last_request_at + policy.min_interval_seconds)
+        while (remaining := ready_at - self._clock.monotonic()) > 0:
+            self._clock.sleep(min(remaining, MAX_SLEEP_STEP_SECONDS))
+        self._last_request_at = self._clock.monotonic()
+
+    def _retry_after(self, response: requests.Response) -> float:
+        value = response.headers.get("Retry-After", "")
+        try:
+            seconds = float(value)
+        except ValueError:
+            try:
+                seconds = (parsedate_to_datetime(value) - self._clock.now()).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                return 0.0
+        return seconds if math.isfinite(seconds) and seconds > 0 else 0.0
 
     def _url(self, path: str) -> str:
         return f"{self._base_url}{path}"
@@ -276,6 +339,29 @@ def _slot_fields(location_id: str, slot: Slot, day: date) -> dict[str, str]:
         "startTime": slot.start_text,
         "endTime": slot.end_text,
     }
+
+
+def _is_rate_limited(response: requests.Response) -> bool:
+    if response.status_code == 429:
+        return True
+    if not response.ok:
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    result = payload.get("ResultData")
+    result = result if isinstance(result, dict) else {}
+    # Never replay a response that already contains a booking ID or login success.
+    if result.get("LUID") or payload.get("success") is True:
+        return False
+    dialog = payload.get("Dialog")
+    dialog = dialog if isinstance(dialog, dict) else {}
+    failed = str(payload.get("Status")) == "0" or payload.get("success") is False or bool(dialog)
+    messages = [payload.get("msg"), _result_message(result), dialog.get("Title"), dialog.get("Message")]
+    return failed and any(isinstance(msg, str) and msg.strip() == RATE_LIMIT_MESSAGE for msg in messages)
 
 
 def _json(response: requests.Response) -> dict[str, Any]:

@@ -319,7 +319,6 @@ class Booker:
 
     def _book_slot(self, slot: Slot, day: date) -> BookedSlot | None:
         location_id = self._target.location_id
-        self._pause_before_request()
         check = self._client.check_allow_booking(location_id, slot, day)
         if not check.allowed:
             logger.info("Not allowed: %s %s (%s)", slot.court_id, slot.label, check.message)
@@ -327,7 +326,6 @@ class Booker:
         if self._dry_run:
             logger.info("[dry-run] Would reserve %s %s", slot.court_id, slot.label)
             return BookedSlot(slot, DRY_RUN_LUID)
-        self._pause_before_request()
         result = self._client.reserve(location_id, slot, day, self._form)
         if not result.success:
             logger.info("Reserve failed: %s %s (%s)", slot.court_id, slot.label, result.message)
@@ -336,7 +334,6 @@ class Booker:
         return BookedSlot(slot, result.luid)
 
     def _query_court(self, court: str, day: date) -> list[Slot]:
-        self._pause_before_request()
         try:
             slots = self._client.get_availability(self._target.location_id, court, day).slots
         except (requests.RequestException, ApiError) as exc:
@@ -344,11 +341,6 @@ class Booker:
             return []
         logger.info("%s available: %s", court, ", ".join(s.label for s in slots) or "none")
         return slots
-
-    def _pause_before_request(self) -> None:
-        """Random pause before every booking-phase request."""
-        request = self._config.request
-        self._clock.sleep(self._rng.uniform(request.delay_min_seconds, request.delay_max_seconds))
 
     def _courts_preferring(self, unit: Unit) -> list[str]:
         """Configured court order, with courts already used by this unit first."""

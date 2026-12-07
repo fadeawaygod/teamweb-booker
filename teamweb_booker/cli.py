@@ -181,7 +181,7 @@ def _interactive_booking() -> int:
     from .scheduler import SystemClock
 
     settings = load_runtime_settings(DEFAULT_CONFIG, env=os.environ)
-    client = TeamwebClient()
+    client = TeamwebClient(request_config=settings.request)
     console = Console(input=input, secret=getpass.getpass, output=print)
     print("載入場館清單中...")
     result = collect_booking_request(client, settings, SystemClock().now(), console)
@@ -218,7 +218,7 @@ def _execute_booking(config: Config, run_immediately: bool, dry_run: bool, clien
     from .opening import is_open_for_booking
     from .scheduler import SystemClock
 
-    client = client or TeamwebClient()
+    client = client or TeamwebClient(request_config=config.request)
     target = config.target
     date_open = None
     if not run_immediately and target.date is not None:

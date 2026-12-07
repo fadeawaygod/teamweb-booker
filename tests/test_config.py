@@ -38,6 +38,10 @@ def test_given_minimal_config_when_loading_then_defaults_are_applied(tmp_path):
     assert config.retry.interval_seconds == 1.0
     assert (config.retry.jitter_min_seconds, config.retry.jitter_max_seconds) == (0.2, 0.8)
     assert (config.request.delay_min_seconds, config.request.delay_max_seconds) == (0.1, 0.5)
+    assert config.request.min_interval_seconds == 1.1
+    assert config.request.rate_limit_max_retries == 3
+    assert config.request.backoff_initial_seconds == 4
+    assert config.request.backoff_max_seconds == 30
 
 
 def test_given_env_credentials_when_loading_then_env_overrides_file(tmp_path):
@@ -134,3 +138,37 @@ def test_given_env_credentials_when_loading_runtime_settings_then_account_from_e
     settings = load_runtime_settings(tmp_path / "nope.toml", env={"TEAMWEB_USERNAME": "e", "TEAMWEB_PASSWORD": "x"})
 
     assert settings.account.username == "e"
+
+
+@pytest.mark.parametrize("setting", [
+    "min_interval_seconds = -1",
+    "min_interval_seconds = nan",
+    "min_interval_seconds = inf",
+    "delay_min_seconds = nan",
+    "delay_max_seconds = inf",
+    "rate_limit_max_retries = -1",
+    "rate_limit_max_retries = 1.5",
+    "rate_limit_max_retries = true",
+    "backoff_initial_seconds = 0",
+    "backoff_initial_seconds = inf",
+    "backoff_max_seconds = 0",
+    "backoff_initial_seconds = 10\nbackoff_max_seconds = 5",
+])
+def test_invalid_request_policy_is_rejected(tmp_path, setting):
+    with pytest.raises(ConfigError, match="request"):
+        load_config(write(tmp_path, VALID + "\n[request]\n" + setting), env={})
+
+
+def test_request_policy_is_loaded_by_both_config_loaders(tmp_path):
+    path = write(tmp_path, VALID + """
+[request]
+min_interval_seconds = 2.0
+rate_limit_max_retries = 0
+backoff_initial_seconds = 5
+backoff_max_seconds = 12
+""")
+    for config in (load_config(path, env={}), load_runtime_settings(path, env={})):
+        assert config.request.min_interval_seconds == 2
+        assert config.request.rate_limit_max_retries == 0
+        assert config.request.backoff_initial_seconds == 5
+        assert config.request.backoff_max_seconds == 12

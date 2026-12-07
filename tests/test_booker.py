@@ -74,7 +74,7 @@ def test_given_scheduled_run_when_booking_then_login_prefetch_and_first_attempt_
     first_query_at = client.query_times("A")[0]
     assert login_at == RUN_AT - timedelta(seconds=120)
     assert form_at == RUN_AT - timedelta(seconds=20)
-    assert first_query_at == RUN_AT + timedelta(seconds=0.5)  # random pause before the first request
+    assert first_query_at == RUN_AT  # transport owns request pacing
 
 
 def test_given_no_explicit_date_when_booking_then_target_is_run_date_plus_days_ahead():
@@ -108,8 +108,8 @@ def test_given_nothing_available_when_booking_then_retries_three_times_with_jitt
     query_times = client.query_times("A")
     assert len(query_times) == 4  # initial attempt + 3 retries
     gaps = [(b - a).total_seconds() for a, b in zip(query_times, query_times[1:])]
-    # per attempt: pause 0.5, query A, pause 0.5, query B; then retry delay 1.0 + jitter 0.5
-    assert gaps == [2.5, 2.5, 2.5]
+    # Transport owns request pacing; Booker only waits between booking attempts.
+    assert gaps == [1.5, 1.5, 1.5]
 
 
 def test_given_slots_open_on_second_attempt_when_booking_then_success_after_retry():
@@ -283,15 +283,14 @@ def test_given_no_same_court_window_when_booking_then_all_courts_queried_and_cro
     assert client.reserved() == [("C", "19:00 - 20:00"), ("D", "20:00 - 21:00")]
 
 
-def test_when_booking_then_every_request_waits_a_random_pause():
+def test_booker_leaves_request_pacing_to_transport_without_extra_sleeps():
     clock = FakeClock(RUN_AT - timedelta(minutes=5))
     client = FakeClient(clock, availability_by_attempt=[{"A": two_hours("A")}])
 
     make_booker(client, clock).run(RUN_AT)
 
     times = client.request_times()  # query, check, reserve, check, reserve
-    assert times[0] == RUN_AT + timedelta(seconds=0.5)
-    assert [(b - a).total_seconds() for a, b in zip(times, times[1:])] == [0.5, 0.5, 0.5, 0.5]
+    assert times == [RUN_AT] * 5
 
 
 def test_given_two_courts_requested_when_both_have_window_then_each_court_booked_for_same_window():

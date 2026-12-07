@@ -36,10 +36,17 @@ jitter_min_seconds = 0.2        # each retry waits interval + random(jitter_min,
 jitter_max_seconds = 0.8
 
 [request]
-# Random pause before every request while booking (query / check / reserve),
-# including the first request at run_at.
+# Shared by all HTTP requests (including login, captcha, queries and reservations).
+# Wait until all three conditions are satisfied: random pause since the last
+# response, minimum interval since the last request start, and rate-limit cooldown.
 delay_min_seconds = 0.1
 delay_max_seconds = 0.5
+min_interval_seconds = 1.1
+# Retries per request, only for HTTP 429 or the site's explicit rate-limit message.
+# Backoff: 4, 8, 16, ... capped at 30 seconds; a longer Retry-After takes precedence.
+rate_limit_max_retries = 3
+backoff_initial_seconds = 4.0
+backoff_max_seconds = 30.0
 
 [login]
 max_attempts = 6                # captcha OCR attempts
