@@ -128,8 +128,10 @@ class Booker:
         schedule = self._config.schedule
 
         if run_at is not None:
-            logger.info("Waiting until %s to log in", run_at - timedelta(seconds=schedule.login_lead_seconds))
-            wait_until(self._clock, run_at - timedelta(seconds=schedule.login_lead_seconds))
+            login_lead = schedule.login_lead_seconds + self._rng.uniform(0.0, schedule.login_jitter_max_seconds)
+            login_at = run_at - timedelta(seconds=login_lead)
+            logger.info("Waiting until %s to start login preparation (%.2fs before opening)", login_at, login_lead)
+            wait_until(self._clock, login_at)
         self._login()
 
         if run_at is not None:

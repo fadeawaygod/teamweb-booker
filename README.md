@@ -19,7 +19,7 @@
 - 遇到 HTTP 429 或網站限流訊息時，自動指數退避重試，並遵守 `Retry-After`
 - 只訂到部分時段時，自動找其他場地補齊缺口（必要時才再查詢其他場地）
 - 圖形驗證碼以 [ddddocr](https://github.com/sml2h3/ddddocr) 自動辨識
-- 開放前 120 秒登入、前 20 秒取得送單 token，06:00 直接送出
+- 開放前 `60 + random(0～20)` 秒開始登入準備、前 20 秒取得送單 token，06:00 開始預約流程
 - `--dry-run` 模式：執行登入與預檢，但不真正送單
 - 執行紀錄同時輸出到畫面與 `booking.log`
 
@@ -140,7 +140,8 @@ python main.py book --help
 | | `fallback_to_any_time` | `false` | 偏好時段都失敗時，改試當天其他空檔 |
 | | `court_count` | `1` | 同一時段要訂幾面場 |
 | `schedule` | `run_at` | `06:00` | 開始送單時間（台北時間） |
-| | `login_lead_seconds` | `120` | 提前幾秒登入 |
+| | `login_lead_seconds` | `60` | 登入準備提前秒數的基礎值，另加 `random(0, login_jitter_max_seconds)` |
+| | `login_jitter_max_seconds` | `20` | 登入準備額外提前的隨機秒數上限，每次排程抽取一次；`0` 表示固定提前 |
 | | `prefetch_lead_seconds` | `20` | 提前幾秒取得送單 token |
 | `retry` | `max_retries` | `3` | 第一次之後的重試次數 |
 | | `interval_seconds` | `1.0` | 重試基本間隔 |
@@ -151,6 +152,10 @@ python main.py book --help
 | | `backoff_initial_seconds` / `backoff_max_seconds` | `4.0` / `30.0` | 限流後指數退避的初始值與上限；初始值須大於 0 且不超過上限 |
 | `login` | `max_attempts` | `6` | 驗證碼辨識／登入最多嘗試次數 |
 | | `retry_delay_seconds` | `8.0` | 登入重試間隔（網站會限制頻率） |
+
+預設 06:00 預約時，會在 **05:58:40～05:59:00** 開始登入準備（包含取得驗證碼與登入），05:59:40 取得送單 token。
+若啟動時已過登入準備時間，就立即開始準備；`--now` 或已開放日期的立即預約不等待、不抽取這段隨機提前量。
+已有設定檔若仍設 `login_lead_seconds = 120`，請改成 `60`，才會採用提前 60～80 秒的時機。
 
 ### 每次嘗試的流程
 

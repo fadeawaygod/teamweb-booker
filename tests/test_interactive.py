@@ -68,7 +68,7 @@ class ScriptedConsole(Console):
 def settings(account=AccountConfig("user", "pw")) -> RuntimeSettings:
     return RuntimeSettings(
         account=account,
-        schedule=ScheduleConfig(run_at=datetime(2026, 1, 1, 6, 0).time(), login_lead_seconds=120, prefetch_lead_seconds=20),
+        schedule=ScheduleConfig(run_at=datetime(2026, 1, 1, 6, 0).time(), login_lead_seconds=60, prefetch_lead_seconds=20),
         retry=RetryConfig(max_retries=3, interval_seconds=1.0, jitter_min_seconds=0.2, jitter_max_seconds=0.8),
         login=LoginConfig(max_attempts=6, retry_delay_seconds=8),
         request=RequestConfig(delay_min_seconds=0.1, delay_max_seconds=0.5),

@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 
@@ -36,7 +37,7 @@ def make_config(**target_overrides) -> Config:
     return Config(
         account=AccountConfig("user", "pw"),
         target=TargetConfig(**target),
-        schedule=ScheduleConfig(run_at=RUN_AT.time(), login_lead_seconds=120, prefetch_lead_seconds=20),
+        schedule=ScheduleConfig(run_at=RUN_AT.time(), login_lead_seconds=60, prefetch_lead_seconds=20),
         retry=RetryConfig(max_retries=3, interval_seconds=1.0, jitter_min_seconds=0.2, jitter_max_seconds=0.8),
         login=LoginConfig(max_attempts=3, retry_delay_seconds=5),
         request=RequestConfig(delay_min_seconds=0.1, delay_max_seconds=0.5),
@@ -51,30 +52,59 @@ def two_hours(court):
     return [s(court, "19:00", "20:00"), s(court, "20:00", "21:00")]
 
 
-def make_booker(client, clock, config=None, solver=None, dry_run=False):
+def make_booker(client, clock, config=None, solver=None, dry_run=False, rng=None):
     return Booker(
         client=client,
         solver=solver or FakeSolver(),
         config=config or make_config(),
         clock=clock,
-        rng=FixedRandom(0.5),
+        rng=rng or FixedRandom(0.5),
         dry_run=dry_run,
     )
 
 
-def test_given_scheduled_run_when_booking_then_login_prefetch_and_first_attempt_follow_timeline():
+@pytest.mark.parametrize("jitter", [0, 10, 20])
+def test_given_scheduled_run_when_booking_then_login_prefetch_and_first_attempt_follow_timeline(jitter):
     clock = FakeClock(RUN_AT - timedelta(minutes=10))
     client = FakeClient(clock, availability_by_attempt=[{"A": two_hours("A")}])
+    rng = Mock()
+    rng.uniform.return_value = jitter
 
-    outcome = make_booker(client, clock).run(RUN_AT)
+    outcome = make_booker(client, clock, rng=rng).run(RUN_AT)
 
     assert outcome.status is OutcomeStatus.SUCCESS
     login_at = next(e[1] for e in client.events if e[0] == "login")
     form_at = next(e[1] for e in client.events if e[0] == "form")
     first_query_at = client.query_times("A")[0]
-    assert login_at == RUN_AT - timedelta(seconds=120)
+    assert login_at == RUN_AT - timedelta(seconds=60 + jitter)
+    rng.uniform.assert_called_once_with(0.0, 20.0)
     assert form_at == RUN_AT - timedelta(seconds=20)
     assert first_query_at == RUN_AT  # transport owns request pacing
+
+
+@pytest.mark.parametrize("offset", [-30, 5])
+def test_starting_after_login_deadline_logs_in_immediately_and_never_books_early(offset):
+    started_at = RUN_AT + timedelta(seconds=offset)
+    clock = FakeClock(started_at)
+    client = FakeClient(clock, availability_by_attempt=[{"A": two_hours("A")}])
+
+    outcome = make_booker(client, clock).run(RUN_AT)
+
+    assert outcome.status is OutcomeStatus.SUCCESS
+    assert next(e[1] for e in client.events if e[0] == "login") == started_at
+    assert client.query_times("A")[0] >= RUN_AT
+
+
+def test_immediate_booking_does_not_sample_login_jitter_or_wait_for_schedule():
+    clock = FakeClock(RUN_AT)
+    client = FakeClient(clock, availability_by_attempt=[{"A": two_hours("A")}])
+    rng = Mock()
+
+    outcome = make_booker(client, clock, rng=rng).run(None)
+
+    assert outcome.status is OutcomeStatus.SUCCESS
+    assert next(e[1] for e in client.events if e[0] == "login") == RUN_AT
+    rng.uniform.assert_not_called()
 
 
 def test_given_no_explicit_date_when_booking_then_target_is_run_date_plus_days_ahead():

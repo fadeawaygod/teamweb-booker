@@ -42,6 +42,7 @@ class ScheduleConfig:
     run_at: time
     login_lead_seconds: float
     prefetch_lead_seconds: float
+    login_jitter_max_seconds: float = 20.0
 
 
 @dataclass(frozen=True)
@@ -186,8 +187,9 @@ def _parse_schedule(section: Mapping[str, Any]) -> ScheduleConfig:
         raise ConfigError(f"schedule.run_at: {exc}") from exc
     return ScheduleConfig(
         run_at=time(minutes // 60, minutes % 60),
-        login_lead_seconds=_non_negative_float(section, "login_lead_seconds", 120.0, "schedule"),
+        login_lead_seconds=_non_negative_float(section, "login_lead_seconds", 60.0, "schedule"),
         prefetch_lead_seconds=_non_negative_float(section, "prefetch_lead_seconds", 20.0, "schedule"),
+        login_jitter_max_seconds=_non_negative_float(section, "login_jitter_max_seconds", 20.0, "schedule"),
     )
 
 

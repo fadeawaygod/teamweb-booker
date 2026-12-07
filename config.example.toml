@@ -26,7 +26,8 @@ court_count = 1                 # number of courts to book for the same time blo
 
 [schedule]
 run_at = "06:00"                # Taipei time (UTC+8)
-login_lead_seconds = 120        # log in this many seconds before run_at
+login_lead_seconds = 60         # start login preparation this many seconds + random(0, jitter_max) before run_at
+login_jitter_max_seconds = 20   # sampled once per scheduled run; default preparation is 60-80 seconds early
 prefetch_lead_seconds = 20      # fetch reserve-form tokens this many seconds before run_at
 
 [retry]

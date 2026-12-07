@@ -34,6 +34,8 @@ def test_given_minimal_config_when_loading_then_defaults_are_applied(tmp_path):
     assert config.target.allow_split_courts is True
     assert config.target.fallback_to_any_time is False
     assert config.schedule.run_at == time(6, 0)
+    assert config.schedule.login_lead_seconds == 60
+    assert config.schedule.login_jitter_max_seconds == 20
     assert config.retry.max_retries == 3
     assert config.retry.interval_seconds == 1.0
     assert (config.retry.jitter_min_seconds, config.retry.jitter_max_seconds) == (0.2, 0.8)
@@ -172,3 +174,17 @@ backoff_max_seconds = 12
         assert config.request.rate_limit_max_retries == 0
         assert config.request.backoff_initial_seconds == 5
         assert config.request.backoff_max_seconds == 12
+
+
+def test_login_timing_settings_are_loaded_by_both_config_loaders(tmp_path):
+    path = write(tmp_path, VALID + "\n[schedule]\nlogin_lead_seconds = 90\nlogin_jitter_max_seconds = 5\n")
+    for config in (load_config(path, env={}), load_runtime_settings(path, env={})):
+        assert config.schedule.login_lead_seconds == 90
+        assert config.schedule.login_jitter_max_seconds == 5
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "true"])
+def test_invalid_login_jitter_is_rejected(tmp_path, value):
+    path = write(tmp_path, VALID + f"\n[schedule]\nlogin_jitter_max_seconds = {value}\n")
+    with pytest.raises(ConfigError, match="schedule.login_jitter_max_seconds"):
+        load_config(path, env={})
