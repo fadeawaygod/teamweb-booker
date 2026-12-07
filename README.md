@@ -1,0 +1,291 @@
+# teamweb-booker
+
+自動於指定時間，在 [禔姆 Web App（teamweb.sporetrofit.com）](https://teamweb.sporetrofit.com/) 預約運動中心場地的程式。
+純 HTTP request 實作（不需瀏覽器），可在 Windows 上執行。
+
+預設目標：**新竹 新科國民運動中心（`TMHK`）羽球場**，每天 **06:00（UTC+8）** 開放 3 天後的場地時，自動預約**連續 2 小時**，同場地優先。
+
+> ⚠️ 本程式的登入與送單（`checkAllowBooking` / `reserveLocation`）是依網站前端 JS 實作，**尚未以真實帳號完成端到端驗證**。正式使用前，請先用 `--dry-run` 及一個冷門時段實測。
+> 網站設有多項防機器人機制，使用前請自行評估是否符合網站使用條款。
+
+---
+
+## 功能
+
+- 於指定時間（預設 06:00）準時送出預約，失敗時每次等待 `1 秒 + random(0.2~0.8) 秒` 重試，最多重試 3 次
+- 一次預約連續多個時段（預設 2 小時），優先同一場地；不行時可跨場地拼湊
+- **逐一查詢場地**（預設 D → C → B → A），查到有完整連續時段就立即預約，不再查其他場地
+- 每次查詢 / 預檢 / 送單前都加入隨機 sleep（預設 100～500ms，包含第一個請求）
+- 只訂到部分時段時，自動找其他場地補齊缺口（必要時才再查詢其他場地）
+- 圖形驗證碼以 [ddddocr](https://github.com/sml2h3/ddddocr) 自動辨識
+- 開放前 120 秒登入、前 20 秒取得送單 token，06:00 直接送出
+- `--dry-run` 模式：執行登入與預檢，但不真正送單
+- 執行紀錄同時輸出到畫面與 `booking.log`
+
+---
+
+## 安裝（Windows）
+
+需求：Python **3.11 或 3.12**（使用內建 `tomllib`；ddddocr 依賴的 onnxruntime 在 3.13 可能無法安裝）。
+
+1. 安裝 Python：<https://www.python.org/downloads/windows/>（安裝時勾選 *Add python.exe to PATH*）
+2. 將本專案資料夾複製到 Windows，在該資料夾開啟命令提示字元
+3. 建立虛擬環境並安裝：
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\python main.py setup
+```
+
+`setup` 會安裝 `requirements.txt` 的套件，並在 `config.toml` 不存在時，從 `config.example.toml` 複製一份。
+
+4. 編輯 `config.toml`，填入帳號密碼與目標
+
+帳號密碼也可以用環境變數提供（優先於設定檔，避免明文存檔）：
+
+```bat
+setx TEAMWEB_USERNAME "your@email.com"
+setx TEAMWEB_PASSWORD "your-password"
+```
+
+## 使用方式
+
+所有操作都透過 `main.py`（以下 `python` 指 `.venv\Scripts\python`）。
+
+### 互動模式（`python main.py`，不帶任何參數）
+
+依序詢問以下項目，直接按 Enter 即採用預設值：
+
+| 項目 | 預設值 | 說明 |
+|---|---|---|
+| 場館 | 新科國民運動中心 | 從網站即時抓取清單，輸入編號 |
+| 種類 | 羽球 | 該場館可預約的種類，輸入編號 |
+| 日期 | 下一次 06:00 開放的日期 | 下一次執行日 +3 天；06:00 後到午夜前啟動 = 今天+4，00:00~06:00 啟動 = 今天+3 |
+| 時間範圍 | `20-22` | 整點，格式 `HH-HH` |
+| 時段數 | `2` | 連續幾小時；範圍比時段長時，依序嘗試範圍內每個起點（如 18-22 / 2 → 18-20、19-21、20-22） |
+| 場地數 | `1` | 同一時段要訂幾面場，每面都是完整連續時段 |
+| 執行時機 | 等到 06:00 | 或選擇立即執行；**日期已在可預約範圍內時不詢問，直接立即執行** |
+
+場地查詢順序固定為網站列表的反序（新科：D → C → B → A）。
+帳號密碼從 `config.toml` 或環境變數讀取；都沒有時會在互動中詢問（密碼不顯示）。
+日期不可早於今天。輸入日期後會查詢伺服器的可預約範圍（`ReservingStart` ~ `ReservingEnd`，新科為今天 ~ 今天+3），
+若已開放就不等 06:00，確認後立即嘗試預約；查詢失敗時則照常詢問執行時機。
+
+最後顯示摘要，確認後才開始。重試、排程等其他參數仍沿用 `config.toml`（沒有則用預設值）。
+
+> 互動模式需要終端機輸入。工作排程器等非互動環境請使用 `python main.py book`。
+
+### 非互動模式（讀取 `config.toml`）
+
+```bat
+REM 安裝套件、建立 config.toml
+python main.py setup
+
+REM 等到 config 的 run_at（預設 06:00）自動執行
+python main.py book
+
+REM 立即執行（不等待）
+python main.py book --now
+
+REM 立即執行但不真的送單（測試登入、預檢、規劃邏輯）
+python main.py book --now --dry-run
+
+REM 指定日期 / 設定檔
+python main.py book --date 2026-12-10 --config D:\booking\config.toml
+
+REM 列出某場館某項目的場地代碼
+python main.py courts TMHK Badminton
+
+REM 說明
+python main.py --help
+python main.py book --help
+```
+
+共用選項：`--log-file PATH`（預設專案目錄下 `booking.log`，傳 `""` 停用）、`-v`（除錯訊息）。
+`config.toml` 與 `booking.log` 預設都放在**專案目錄**，與執行時所在目錄無關。
+
+`book` 模式下，若有明確指定日期（`--date` 或 `target.date`）且該日期已在可預約範圍內，同樣會立即執行，不等 `run_at`。
+（以 `days_ahead` 推算的日期是 06:00 才開放，行為不變。）
+
+結束碼：`0` 全部成功、`2` 只訂到部分時段、`1` 失敗。
+
+### 搭配 Windows 工作排程器
+
+程式會自己等到 `run_at`，因此排程設定在開放前幾分鐘啟動即可：
+
+1. 開啟「工作排程器」→「建立基本工作」
+2. 觸發程序：每天 **05:50**
+3. 動作：啟動程式
+   - 程式或指令碼：`C:\path\to\teamweb-booker\.venv\Scripts\python.exe`
+   - 新增引數：`C:\path\to\teamweb-booker\main.py book`（必須加 `book`，否則會進入互動模式）
+4. 電腦需開機且不能睡眠（可在工作內容勾選「喚醒電腦以執行此工作」）
+
+> 建議先校正 Windows 時間（設定 → 時間與語言 → 立即同步），本機時鐘誤差會直接影響搶位時機。
+
+---
+
+## 設定檔說明（`config.toml`）
+
+| 區段 | 欄位 | 預設 | 說明 |
+|---|---|---|---|
+| `account` | `username` / `password` | — | 登入帳號（Email 或參賽編號）與密碼 |
+| `target` | `location_id` | — | 場館代碼，例如 `TMHK` |
+| | `courts` | — | 場地代碼清單，依優先順序 |
+| | `start_times` | — | 偏好的開始時間清單，依優先順序 |
+| | `duration_hours` | `2` | 連續預約時數 |
+| | `days_ahead` | `3` | 目標日期 = 執行日 + N 天 |
+| | `date` | 無 | 固定目標日期（覆蓋 `days_ahead`） |
+| | `allow_split_courts` | `true` | 無單一場地可滿足時，允許跨場地 |
+| | `fallback_to_any_time` | `false` | 偏好時段都失敗時，改試當天其他空檔 |
+| | `court_count` | `1` | 同一時段要訂幾面場 |
+| `schedule` | `run_at` | `06:00` | 開始送單時間（台北時間） |
+| | `login_lead_seconds` | `120` | 提前幾秒登入 |
+| | `prefetch_lead_seconds` | `20` | 提前幾秒取得送單 token |
+| `retry` | `max_retries` | `3` | 第一次之後的重試次數 |
+| | `interval_seconds` | `1.0` | 重試基本間隔 |
+| | `jitter_min_seconds` / `jitter_max_seconds` | `0.2` / `0.8` | 重試的隨機延遲範圍 |
+| `request` | `delay_min_seconds` / `delay_max_seconds` | `0.1` / `0.5` | 預約階段每個請求前的隨機間隔（包含 06:00 的第一個請求） |
+| `login` | `max_attempts` | `6` | 驗證碼辨識／登入最多嘗試次數 |
+| | `retry_delay_seconds` | `8.0` | 登入重試間隔（網站會限制頻率） |
+
+### 每次嘗試的流程
+
+以 `start_times = ["20:00"]`、`duration_hours = 2`、`courts = [D, C, B, A]` 為例：
+
+1. （sleep 100～500ms）查詢 D 場 → 若 20:00 與 21:00 都可訂，立即預約（預檢 + 送單），**不再查 C/B/A**
+2. 否則（sleep 100～500ms）查詢 C 場 → 同上判斷；依序再查 B、A
+3. 若某場第一個時段送單失敗（被搶走），繼續查下一個場地
+4. 四場都沒有同場連續時段 → 用已查到的資料嘗試**跨場地**組合，例如 D 20:00 + C 21:00（換場次數少、場地順序前面的優先）
+5. （`fallback_to_any_time = true` 時）再嘗試當天其他開始時間
+6. 若只訂到其中一個時段，先用已知資料、優先在已訂場地補齊缺口；不足時才再查尚未查詢的場地
+
+`start_times` 有多個時，每查詢一個場地，會依序檢查每個偏好時段。
+
+`court_count` > 1 時：第一面場依上述流程決定時段後，其餘每面場都必須是**同一時段**，同樣依「逐一查詢、同場優先、再跨場、補缺口」處理，且不會重複使用已訂到的時段。只訂到部分面數時結果為 `PARTIAL`。
+
+每次嘗試失敗後，等待 `interval_seconds + random(jitter_min, jitter_max)` 秒重試，最多重試 `max_retries` 次。
+每個請求（包含 06:00 的第一個請求）送出前都會 sleep `random(delay_min, delay_max)`。
+
+---
+
+## 網站分析紀錄
+
+以下為 2026-12-07 以 curl 分析網站所得，網站改版時可能失效。
+
+### 系統架構
+
+- `teamweb.sporetrofit.com` 是「禔姆 Web App」（PHP），與台北市運動中心系統 `booking-tpsc.sporetrofit.com`（ASP.NET）是**不同系統**
+- 已知場館代碼（`LID`）：
+
+| LID | 名稱 | LID | 名稱 |
+|---|---|---|---|
+| `YHSC` | 永華國民運動中心 | `TMEGS` | 鼓山運動中心 |
+| `TNSP` | 臺南市立游泳池 | `TMENZ` | 楠仔坑運動中心 |
+| `TMHK` | 新科國民運動中心 | `TMAQG` | 前港公園游泳池 |
+| `TMCY` | 嘉義國民運動中心 | `TMQNX` | 南新國小游泳池 |
+| `TMOXS` | 香山綜合休閒運動館 | `TMBLH` | 龍亨健身俱樂部 |
+| `TMOZD` | 竹東全民運動館 | `TMPYL` | 雲林縣國民運動中心 |
+| `TMQSS` | 水上全民運動館 | | |
+
+- 新科（`TMHK`）羽球場：`HKBadmintonA`～`HKBadmintonD`（羽球場A～D），一般時段 200 元/時，尖峰 450 元/時
+- 新科的可預約範圍為「今天 ~ 今天+3 天」，每天 06:00 開放新的一天
+
+### 預約流程與 API
+
+| 步驟 | Request | 說明 |
+|---|---|---|
+| 1. 場地列表 | `POST /Location/LocationSubList/ajax/createTable/` | 參數 `LID`、`CategoryID`，回傳 HTML，內含 `LSID` / `LSIDName` |
+| 2. 查可訂時段 | `POST /api/getRequestData.php` `serviceName=getResLocationAvailableData` | 參數 `LID`、`LSID`、`QueryDate`。**不需登入**，但需帶 `Origin`/`Referer`，否則回 `Invalid request origin`。`allowBooking=Y` 為可訂 |
+| 3. 驗證碼 | `GET /login/` → `GET /login/ajax/captcha.php` | PNG 130x40，4 碼英數，存於 PHP session |
+| 4. 登入 | `POST /login/ajax/login.php` | `email_account`、`password`、`verification_code`、`type=password`，回 `{"success":bool,"msg":...}` |
+| 5. 取送單 token | `POST /Location/LocationSubList/LocationSub/Reserve/confirm.php` | 頁面中含 `csrfToken` 與 `formStartTime` |
+| 6. 預檢 | `serviceName=checkAllowBooking` | `LID`、`LSID`、`useDate`、`startTime`、`endTime`；需登入，未登入回 `Unauthorized`。`ResultData.Result == "Y"` 為允許 |
+| 7. 送單 | `serviceName=reserveLocation` | 上述欄位 + `members=""`、`LUID=""`、`formStartTime`、`website=""`、`csrfToken`。成功回 `ResultData.LUID`；失敗可能放在 `Dialog.Title/Message` 或 `ResultData.ResultMsg` |
+| 8. 付款 | `pay.php` | `IsSupportPayment=Y` 時前端導向付款頁，**本程式不處理付款，訂到後請自行至 App/網站付款** |
+
+### 防機器人機制
+
+| 機制 | 說明 | 本程式處理方式 |
+|---|---|---|
+| 圖形驗證碼 | 伺服器端驗證，錯誤回 `驗證碼錯誤` | ddddocr 辨識；實測間隔 8 秒連續 4 次全數通過 |
+| Origin / Referer 檢查 | 缺少時回 `Invalid request origin` | 每個請求帶上 |
+| `csrfToken` | 綁定 PHP session，同一 session 內固定不變 | 登入後取得一次，重複使用 |
+| `formStartTime` | confirm 頁產生時的伺服器時間（毫秒） | 開放前 20 秒取得，送單時至少已過 3 秒 |
+| `website` 蜜罐欄位 | 必須為空 | 固定送空字串 |
+| 送出按鈕延遲 | 勾選同意後 2.5 秒才能按 | 同上，`formStartTime` 至少早於送單 3 秒 |
+| **頻率限制** | 見下節 | ⚠️ 尚未完整處理，見「待辦」 |
+
+### 頻率限制（實測）
+
+超過頻率時，API 回傳 `Status=0`、訊息 **`請登入以獲得更佳體驗`**（不是字面上的「請登入」意思）。
+
+| 測試 | 結果 |
+|---|---|
+| 同一 session 連續快速請求 | 前 2 次成功，之後被擋 |
+| 每次換新 session 連續快速請求 | 一樣前 2 次成功後被擋 → **以 IP 計算** |
+| 請求起點間隔 0.9 秒 | 前 2 次後持續被擋 |
+| 請求起點間隔 1.0 秒 | 時好時壞 |
+| 請求起點間隔 1.1 秒 | 12 次全部成功 |
+| 被擋後停止請求 | 約 3.5 秒恢復 |
+| `login.php` | 同樣受限（快速重試登入會回此訊息） |
+
+結論：**未登入狀態下，每個 IP 約每秒 1 次請求、可短暫連發 2 次**。登入後是否放寬尚未驗證（訊息暗示登入使用者可能較寬鬆）。
+
+影響：若 06:00 先逐一查 4 個場地再預約 2 個時段（每個時段預檢 + 送單），共約 8 個請求，在此限制下需約 9 秒。
+
+### 跨場地篩選 API（實測）
+
+`createTable` 帶篩選參數可一次查出「指定時段有空的場地」：
+
+```
+POST /Location/LocationSubList/ajax/createTable/
+LID=TMHK&CategoryID=Badminton&redirectFromFilter=true
+&startDate=2026-12-10&endDate=2026-12-10&startTime=19:00&endTime=21:00
+```
+
+- 會**忽略 `LID`，回傳所有場館**符合條件的場地（需自行過濾 `LSID`）
+- 19:00-21:00 已被訂滿的新科場地有被正確排除
+- 每次約 1.2 秒（伺服器內部逐一查詢）
+- 連續 5 次背對背請求皆成功，**看起來不受上述頻率限制**
+- 未確認語意是「整段時間都有空」還是「時間內任一時段有空」
+
+---
+
+## 待辦 / 已知限制
+
+- [x] 逐一查詢場地、查到即訂，減少 06:00 的請求數
+- [x] 每個請求前加入隨機間隔（100～500ms，包含第一個請求）
+- [ ] 頻率限制：目前請求間隔約為「回應時間 + 100～500ms」，仍可能短於實測的 1.1 秒門檻（尤其在登入後若限制相同時）。被擋時該次嘗試會失敗並進入重試；若實測常被擋，可調高 `request.delay_min_seconds`
+- [ ] `checkAllowBooking` 是否可省略（可減少一半請求數），需以真實帳號驗證
+- [ ] 登入後的頻率限制是否放寬，需以真實帳號驗證
+- [ ] 登入、送單流程尚未以真實帳號端到端驗證
+- 不處理付款；訂到後請在期限內至 App / 網站付款
+- 只訂到部分時段且重試用盡時，會回報 `PARTIAL`，請自行決定取消或保留
+
+---
+
+## 開發
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt   # Windows: .venv\Scripts\pip
+.venv/bin/pytest -q
+```
+
+### 專案結構
+
+```
+main.py         # 唯一的 CLI 入口
+teamweb_booker/
+  cli.py        # 互動模式 / 子命令 setup、book、courts（第三方套件延遲載入，setup 前也能執行）
+  interactive.py # 互動問答：場館、種類、日期、時間、時段數、場地數
+  opening.py    # 判斷日期是否已在伺服器的可預約範圍內
+  config.py     # TOML 設定讀取與驗證
+  models.py     # Slot、BookingOutcome 等資料模型
+  planner.py    # 純邏輯：由可訂時段產生依優先順序排列的方案
+  client.py     # 網站 HTTP API 封裝
+  captcha.py    # ddddocr 驗證碼辨識
+  scheduler.py  # 台北時區時鐘、等待、重試延遲
+  booker.py     # 主流程：登入 → 取 token → 準時送單 → 重試 / 補缺口
+tests/          # pytest（HTTP 以 responses 模擬，時間以 FakeClock 模擬）
+```

@@ -1,0 +1,46 @@
+# Copy this file to config.toml and edit it.
+# Credentials can also come from environment variables TEAMWEB_USERNAME / TEAMWEB_PASSWORD
+# (environment variables take precedence and avoid storing the password in a file).
+
+[account]
+username = ""   # Email or member number used on teamweb.sporetrofit.com
+password = ""
+
+[target]
+# 新竹 新科國民運動中心 / 羽球
+location_id = "TMHK"
+# Courts in query/priority order (D -> C -> B -> A). The first court that has the whole
+# preferred block free is booked immediately; the remaining courts are not queried.
+# List court IDs with: python main.py courts TMHK Badminton
+courts = ["HKBadmintonD", "HKBadmintonC", "HKBadmintonB", "HKBadmintonA"]
+# Preferred block start times in priority order. With duration_hours = 2,
+# "20:00" means the slots 20:00-21:00 + 21:00-22:00.
+start_times = ["20:00"]
+duration_hours = 2
+# Target date = run date + days_ahead (TMHK opens a new day 3 days ahead at 06:00).
+days_ahead = 3
+# date = "2026-12-10"          # optional fixed date (overrides days_ahead)
+allow_split_courts = true       # if no single court is free for the whole block, allow different courts
+fallback_to_any_time = false    # if all preferred start times fail, try any other free block of the day
+court_count = 1                 # number of courts to book for the same time block
+
+[schedule]
+run_at = "06:00"                # Taipei time (UTC+8)
+login_lead_seconds = 120        # log in this many seconds before run_at
+prefetch_lead_seconds = 20      # fetch reserve-form tokens this many seconds before run_at
+
+[retry]
+max_retries = 3                 # retries after the first attempt
+interval_seconds = 1.0
+jitter_min_seconds = 0.2        # each retry waits interval + random(jitter_min, jitter_max)
+jitter_max_seconds = 0.8
+
+[request]
+# Random pause before every request while booking (query / check / reserve),
+# including the first request at run_at.
+delay_min_seconds = 0.1
+delay_max_seconds = 0.5
+
+[login]
+max_attempts = 6                # captcha OCR attempts
+retry_delay_seconds = 8.0       # the site rate-limits rapid login attempts
