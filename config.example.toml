@@ -9,10 +9,10 @@ password = ""
 [target]
 # 新竹 新科國民運動中心 / 羽球
 location_id = "TMHK"
-# Courts in query/priority order (D -> C -> B -> A). The first court that has the whole
+# Courts in query/priority order (C -> D -> B -> A). The first court that has the whole
 # preferred block free is booked immediately; the remaining courts are not queried.
 # List court IDs with: python main.py courts TMHK Badminton
-courts = ["HKBadmintonD", "HKBadmintonC", "HKBadmintonB", "HKBadmintonA"]
+courts = ["HKBadmintonC", "HKBadmintonD", "HKBadmintonB", "HKBadmintonA"]
 # Preferred block start times in priority order. With duration_hours = 2,
 # "20:00" means the slots 20:00-21:00 + 21:00-22:00.
 start_times = ["20:00"]

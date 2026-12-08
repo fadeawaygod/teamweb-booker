@@ -82,7 +82,7 @@ def test_given_all_defaults_accepted_when_collecting_then_default_booking_reques
 
     target = result.config.target
     assert target.location_id == "TMHK"
-    assert target.courts == ("HKBadmintonD", "HKBadmintonC", "HKBadmintonB", "HKBadmintonA")
+    assert target.courts == ("HKBadmintonC", "HKBadmintonD", "HKBadmintonB", "HKBadmintonA")
     assert target.start_times == (parse_hhmm("20:00"),)
     assert target.duration_minutes == 120
     assert target.court_count == 1
@@ -190,7 +190,7 @@ def test_given_date_already_open_when_collecting_then_runs_immediately_without_a
     assert result.run_immediately is True
     assert result.config.target.date == date(2026, 12, 9)
     assert not any("執行時機" in prompt for prompt in console.prompts)
-    assert catalog.availability_queries == [("TMHK", "HKBadmintonD", date(2026, 12, 9))]
+    assert catalog.availability_queries == [("TMHK", "HKBadmintonC", date(2026, 12, 9))]
     assert any("已開放預約" in line for line in console.lines)
 
 
@@ -225,3 +225,26 @@ def test_given_past_date_when_collecting_then_asked_again():
 
     assert result.config.target.date == date(2026, 12, 9)
     assert any("早於今天" in line for line in console.lines)
+
+
+def test_given_preset_court_order_when_site_lists_extra_court_then_extra_court_is_queried_last():
+    from teamweb_booker.interactive import order_courts
+
+    courts = [("HKBadmintonA", "A"), ("HKBadmintonB", "B"), ("HKBadmintonC", "C"), ("HKBadmintonD", "D"), ("HKBadmintonE", "E")]
+
+    assert order_courts("TMHK", "Badminton", courts) == (
+        "HKBadmintonC",
+        "HKBadmintonD",
+        "HKBadmintonB",
+        "HKBadmintonA",
+        "HKBadmintonE",
+    )
+
+
+def test_given_no_preset_court_order_when_ordering_then_site_list_is_reversed():
+    from teamweb_booker.interactive import order_courts
+
+    assert order_courts("YHSC", "Badminton", [("YHBadmintonA", "A"), ("YHBadmintonB", "B")]) == (
+        "YHBadmintonB",
+        "YHBadmintonA",
+    )

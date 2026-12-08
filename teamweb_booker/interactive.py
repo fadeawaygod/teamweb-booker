@@ -20,6 +20,10 @@ DEFAULT_SLOT_COUNT = 2
 DEFAULT_COURT_COUNT = 1
 DAYS_AFTER_RUN = 3  # a run at 06:00 opens the day three days later
 DEFAULT_ALLOW_SPLIT_COURTS = True
+# Preferred query order per (location, category); others fall back to the reversed site list.
+DEFAULT_COURT_ORDERS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("TMHK", "Badminton"): ("HKBadmintonC", "HKBadmintonD", "HKBadmintonB", "HKBadmintonA"),
+}
 
 _WINDOW_PATTERN = re.compile(r"^\s*(\d{1,2})(?::00)?\s*-\s*(\d{1,2})(?::00)?\s*$")
 
@@ -72,7 +76,7 @@ def collect_booking_request(
 
     default_date = next_run_at(now, settings.schedule.run_at).date() + timedelta(days=DAYS_AFTER_RUN)
     target_date = prompts.ask("日期 (YYYY-MM-DD)", default_date.isoformat(), _date_not_before(now.date()))
-    court_order = tuple(court_id for court_id, _ in reversed(courts))
+    court_order = order_courts(location_id, category_id, courts)
     already_open = is_open_for_booking(catalog, location_id, court_order[0], target_date) is True
     if already_open:
         console.output(f"{target_date.isoformat()} 目前已開放預約，確認後將立即嘗試預約。")
@@ -119,6 +123,15 @@ def collect_booking_request(
         request=settings.request,
     )
     return InteractiveResult(config=config, run_immediately=run_immediately)
+
+
+def order_courts(location_id: str, category_id: str, courts: Sequence[tuple[str, str]]) -> tuple[str, ...]:
+    """Query order: the preset order (courts present on the site only), then any other court in reverse site order."""
+    site_ids = [court_id for court_id, _ in courts]
+    preset = DEFAULT_COURT_ORDERS.get((location_id, category_id), ())
+    ordered = [court_id for court_id in preset if court_id in site_ids]
+    ordered += [court_id for court_id in reversed(site_ids) if court_id not in ordered]
+    return tuple(ordered)
 
 
 def _choose_category_with_courts(
