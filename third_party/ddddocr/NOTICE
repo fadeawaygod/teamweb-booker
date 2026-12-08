@@ -1,0 +1,12 @@
+OCR model and ASCII character-index mapping derived from sml2h3/ddddocr.
+Upstream: https://github.com/sml2h3/ddddocr
+Revision: c40f56f95412e10bcb9bd0bd24411e92f896d238
+License: MIT (see LICENSE in this directory).
+
+The unquantized ddddocr/common.onnx model is downloaded to .models/ at setup
+or first OCR use. It is not committed to this repository.
+Model SHA-256: 33b5cd351ee94e73a6bf8fa18c415ed8b819b3ffd342e267c30d8ad8334e34e8
+
+teamweb_booker/ocr_charset.json contains only the 62 ASCII alphanumeric
+entries from CHARSET_BETA in ddddocr/charsets.py, retaining original indices.
+Other output characters are discarded, as required for this site's captcha.

@@ -116,12 +116,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def run_setup(root: Path, runner: CommandRunner | None = None) -> int:
-    """Install requirements into the current interpreter and create config.toml if missing."""
+    """Install dependencies, prepare the OCR model, and create config.toml if missing."""
     runner = runner or _run_command
     requirements = root / "requirements.txt"
     print(f"Installing dependencies from {requirements} ...")
     if runner([sys.executable, "-m", "pip", "install", "-r", str(requirements)]) != 0:
         print("Dependency installation failed.", file=sys.stderr)
+        return EXIT_FAILED
+
+    from .ocr_model import ensure_model
+
+    print("Preparing OCR model (about 52 MiB on first download) ...")
+    try:
+        ensure_model(root / ".models" / "ddddocr-common.onnx")
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
         return EXIT_FAILED
 
     config, example = root / "config.toml", root / "config.example.toml"

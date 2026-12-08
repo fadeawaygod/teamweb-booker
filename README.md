@@ -18,7 +18,7 @@
 - 所有 HTTP 請求共用限速：請求起點至少間隔 1.1 秒，每次請求前另有 100～500ms 隨機等待（兩者取較晚時間，包含第一個請求）
 - 遇到 HTTP 429 或網站限流訊息時，自動指數退避重試，並遵守 `Retry-After`
 - 只訂到部分時段時，自動找其他場地補齊缺口（必要時才再查詢其他場地）
-- 圖形驗證碼以 [ddddocr](https://github.com/sml2h3/ddddocr) 自動辨識
+- 圖形驗證碼以 [ddddocr](https://github.com/sml2h3/ddddocr) 模型搭配 ONNX ReferenceEvaluator 自動辨識，不依賴 `onnxruntime`
 - 開放前 `60 + random(0～20)` 秒開始登入準備、前 20 秒取得送單 token，06:00 開始預約流程
 - `--dry-run` 模式：執行登入與預檢，但不真正送單
 - 執行紀錄同時輸出到畫面與 `booking.log`
@@ -27,18 +27,29 @@
 
 ## 安裝（Windows）
 
-需求：Python **3.11 或 3.12**（使用內建 `tomllib`；ddddocr 依賴的 onnxruntime 在 3.13 可能無法安裝）。
+需求：Python **3.11～3.15（64 位元）**。以下以 Python 3.15 為例。
+OCR 使用 ONNX 內建的 ReferenceEvaluator，無需安裝 `ddddocr`、`onnxruntime` 或額外的 Python 版本。
 
 1. 安裝 Python：<https://www.python.org/downloads/windows/>（安裝時勾選 *Add python.exe to PATH*）
 2. 將本專案資料夾複製到 Windows，在該資料夾開啟命令提示字元
 3. 建立虛擬環境並安裝：
 
 ```bat
-py -3.12 -m venv .venv
+py -3.15 -m venv .venv
 .venv\Scripts\python main.py setup
 ```
 
-`setup` 會安裝 `requirements.txt` 的套件，並在 `config.toml` 不存在時，從 `config.example.toml` 複製一份。
+`setup` 會安裝 `requirements.txt` 的套件、下載約 **52 MiB** 的 OCR 模型至專案的 `.models/`，並在 `config.toml` 不存在時，從 `config.example.toml` 複製一份。
+模型固定上游版本並驗證 SHA-256，下載失敗或不完整的檔案不會寫入正式快取；之後使用本機快取，不需重複下載。
+若只執行 `python -m pip install -r requirements.txt`，第一次啟動預約時也會在等待排程前準備模型；建議先執行 `setup`，確保模型已就緒。
+
+已使用 Python 3.15、先前因 `onnxruntime` 安裝失敗的使用者，可更新專案後直接執行：
+
+```bat
+git pull
+python main.py setup
+python main.py
+```
 
 4. 編輯 `config.toml`，填入帳號密碼與目標
 
@@ -226,7 +237,7 @@ python main.py book --help
 
 | 機制 | 說明 | 本程式處理方式 |
 |---|---|---|
-| 圖形驗證碼 | 伺服器端驗證，錯誤回 `驗證碼錯誤` | ddddocr 辨識；實測間隔 8 秒連續 4 次全數通過 |
+| 圖形驗證碼 | 伺服器端驗證，錯誤回 `驗證碼錯誤` | ddddocr 模型自動辨識；原 ddddocr 引擎曾以間隔 8 秒連續 4 次通過，新推論引擎仍需真實登入驗證 |
 | Origin / Referer 檢查 | 缺少時回 `Invalid request origin` | 每個請求帶上 |
 | `csrfToken` | 綁定 PHP session，同一 session 內固定不變 | 登入後取得一次，重複使用 |
 | `formStartTime` | confirm 頁產生時的伺服器時間（毫秒） | 開放前 20 秒取得，送單時至少已過 3 秒 |
@@ -291,6 +302,10 @@ python -m venv .venv
 .venv/bin/pytest -q
 ```
 
+完整 OCR 測試需先執行 `python main.py setup` 下載模型；未準備模型時只跳過實際模型辨識測試，其餘測試照常執行。
+GitHub Actions 在 Windows、Linux 的 Python 3.12 與 3.15 執行安裝、模型準備及測試。
+模型與字元表的授權及來源見 `third_party/ddddocr/`。
+
 ### 專案結構
 
 ```
@@ -303,7 +318,9 @@ teamweb_booker/
   models.py     # Slot、BookingOutcome 等資料模型
   planner.py    # 純邏輯：由可訂時段產生依優先順序排列的方案
   client.py     # 網站 HTTP API 封裝
-  captcha.py    # ddddocr 驗證碼辨識
+  captcha.py    # ONNX ReferenceEvaluator 驗證碼辨識
+  ocr_model.py  # 固定版本模型的下載、SHA-256 驗證與本機快取
+  ocr_charset.json # 模型的英數字元索引
   scheduler.py  # 台北時區時鐘、等待、重試延遲
   booker.py     # 主流程：登入 → 取 token → 準時送單 → 重試 / 補缺口
 tests/          # pytest（HTTP 以 responses 模擬，時間以 FakeClock 模擬）

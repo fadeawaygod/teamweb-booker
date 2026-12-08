@@ -1,4 +1,5 @@
 from datetime import date
+from unittest.mock import Mock
 
 import pytest
 
@@ -14,6 +15,13 @@ from teamweb_booker.cli import (
     wants_interactive,
 )
 from teamweb_booker.models import BookingOutcome, OutcomeStatus
+
+
+@pytest.fixture(autouse=True)
+def prepare_model(monkeypatch):
+    prepare = Mock(side_effect=lambda path: path)
+    monkeypatch.setattr("teamweb_booker.ocr_model.ensure_model", prepare)
+    return prepare
 
 
 def test_given_no_subcommand_when_parsing_then_defaults_to_book():
@@ -56,7 +64,7 @@ def test_given_setup_subcommand_when_parsing_then_command_is_setup():
     assert parse_args(["setup"]).command == "setup"
 
 
-def test_given_no_config_when_running_setup_then_installs_requirements_and_copies_example(tmp_path):
+def test_given_no_config_when_running_setup_then_installs_requirements_and_copies_example(tmp_path, prepare_model):
     (tmp_path / "requirements.txt").write_text("requests\n", encoding="utf-8")
     (tmp_path / "config.example.toml").write_text("# example\n", encoding="utf-8")
     commands = []
@@ -66,6 +74,7 @@ def test_given_no_config_when_running_setup_then_installs_requirements_and_copie
     assert code == EXIT_SUCCESS
     assert commands and commands[0][1:] == ["-m", "pip", "install", "-r", str(tmp_path / "requirements.txt")]
     assert (tmp_path / "config.toml").read_text(encoding="utf-8") == "# example\n"
+    prepare_model.assert_called_once_with(tmp_path / ".models" / "ddddocr-common.onnx")
 
 
 def test_given_existing_config_when_running_setup_then_config_is_not_overwritten(tmp_path):
@@ -78,11 +87,20 @@ def test_given_existing_config_when_running_setup_then_config_is_not_overwritten
     assert (tmp_path / "config.toml").read_text(encoding="utf-8") == "# mine\n"
 
 
-def test_given_pip_failure_when_running_setup_then_failed_exit_code(tmp_path):
+def test_given_pip_failure_when_running_setup_then_failed_exit_code(tmp_path, prepare_model):
     (tmp_path / "requirements.txt").write_text("requests\n", encoding="utf-8")
     (tmp_path / "config.example.toml").write_text("# example\n", encoding="utf-8")
 
     assert run_setup(tmp_path, runner=lambda cmd: 1) == EXIT_FAILED
+    assert not (tmp_path / "config.toml").exists()
+    prepare_model.assert_not_called()
+
+
+def test_model_download_failure_makes_setup_fail_with_actionable_message(tmp_path, prepare_model, capsys):
+    prepare_model.side_effect = RuntimeError("Download failed; run python main.py setup again")
+
+    assert run_setup(tmp_path, runner=lambda cmd: 0) == EXIT_FAILED
+    assert "setup again" in capsys.readouterr().err
     assert not (tmp_path / "config.toml").exists()
 
 
