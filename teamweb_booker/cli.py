@@ -22,7 +22,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .config import Config, ConfigError, load_config, load_runtime_settings
+from .config import AccountConfig, Config, ConfigError, load_config, load_runtime_settings
 from .models import BookingOutcome, OutcomeStatus
 
 EXIT_SUCCESS = 0
@@ -31,6 +31,7 @@ EXIT_PARTIAL = 2
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = PROJECT_ROOT / "config.toml"
+EXAMPLE_CONFIG = PROJECT_ROOT / "config.example.toml"
 DEFAULT_LOG_FILE = PROJECT_ROOT / "booking.log"
 COMMANDS = {"book", "courts", "setup"}
 
@@ -196,7 +197,28 @@ def _interactive_booking() -> int:
     result = collect_booking_request(client, settings, SystemClock().now(), console)
     if result is None:
         return EXIT_SUCCESS
-    return _execute_booking(result.config, run_immediately=result.run_immediately, dry_run=False, client=client)
+    on_login_success = None
+    if result.prompted_account:
+        on_login_success = make_account_saver(DEFAULT_CONFIG, EXAMPLE_CONFIG, result.config.account)
+    return _execute_booking(
+        result.config,
+        run_immediately=result.run_immediately,
+        dry_run=False,
+        client=client,
+        on_login_success=on_login_success,
+    )
+
+
+def make_account_saver(config_path: Path, example_path: Path, account: AccountConfig) -> Callable[[], None]:
+    """Return a callback that remembers verified credentials in config.toml."""
+
+    def save() -> None:
+        from .credential_store import save_account
+
+        save_account(config_path, example_path, account)
+        logger.info("Account saved to %s", config_path)
+
+    return save
 
 
 def _list_courts(location_id: str, category_id: str) -> int:
@@ -218,7 +240,13 @@ def _book(args: argparse.Namespace) -> int:
     return _execute_booking(config, run_immediately=args.now, dry_run=args.dry_run)
 
 
-def _execute_booking(config: Config, run_immediately: bool, dry_run: bool, client=None) -> int:
+def _execute_booking(
+    config: Config,
+    run_immediately: bool,
+    dry_run: bool,
+    client=None,
+    on_login_success: Callable[[], None] | None = None,
+) -> int:
     import random
 
     from .booker import Booker
@@ -243,6 +271,7 @@ def _execute_booking(config: Config, run_immediately: bool, dry_run: bool, clien
         clock=clock,
         rng=random.SystemRandom(),
         dry_run=dry_run,
+        on_login_success=on_login_success,
     )
     outcome = booker.run(run_at)
     _report(outcome, dry_run)

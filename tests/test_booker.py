@@ -402,3 +402,32 @@ def test_given_second_court_must_match_window_when_first_window_fixed_then_other
 
     assert outcome.status is OutcomeStatus.PARTIAL
     assert all(court == "D" for court, _ in client.reserved())
+
+
+def test_given_login_succeeds_when_running_then_login_success_callback_called_once():
+    clock = FakeClock(RUN_AT)
+    client = FakeClient(
+        clock,
+        availability_by_attempt=[{"A": two_hours("A")}],
+        login_results=[LoginResult(False, "驗證碼錯誤"), LoginResult(True, "")],
+    )
+    calls = []
+    booker = make_booker(client, clock)
+    booker.on_login_success = lambda: calls.append("saved")
+
+    booker.run(None)
+
+    assert calls == ["saved"]
+
+
+def test_given_login_rejected_when_running_then_login_success_callback_not_called():
+    clock = FakeClock(RUN_AT)
+    client = FakeClient(clock, login_results=[LoginResult(False, "密碼錯誤")])
+    calls = []
+    booker = make_booker(client, clock)
+    booker.on_login_success = lambda: calls.append("saved")
+
+    with pytest.raises(LoginFailedError):
+        booker.run(None)
+
+    assert calls == []

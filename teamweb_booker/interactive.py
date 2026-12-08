@@ -48,6 +48,7 @@ class Console:
 class InteractiveResult:
     config: Config
     run_immediately: bool
+    prompted_account: bool = False  # True when credentials were typed in and should be saved after login
 
 
 def parse_time_window(text: str) -> tuple[int, int]:
@@ -61,23 +62,107 @@ def parse_time_window(text: str) -> tuple[int, int]:
     return start * 60, end * 60
 
 
+@dataclass(frozen=True)
+class _Selection:
+    """A fully specified booking target plus the display data needed for the summary."""
+
+    location_name: str
+    category_name: str
+    courts: Sequence[tuple[str, str]]
+    target: TargetConfig
+    window: tuple[int, int]
+    run_immediately: bool
+    already_open: bool
+
+
+class _CachedCatalog:
+    """Memoise catalog lists so the default and manual flows share one fetch each."""
+
+    def __init__(self, catalog: Catalog) -> None:
+        self._catalog = catalog
+        self._cache: dict[tuple, list[tuple[str, str]]] = {}
+
+    def list_locations(self) -> list[tuple[str, str]]:
+        return self._cached(("locations",), self._catalog.list_locations)
+
+    def list_categories(self, location_id: str) -> list[tuple[str, str]]:
+        return self._cached(("categories", location_id), lambda: self._catalog.list_categories(location_id))
+
+    def list_courts(self, location_id: str, category_id: str) -> list[tuple[str, str]]:
+        key = ("courts", location_id, category_id)
+        return self._cached(key, lambda: self._catalog.list_courts(location_id, category_id))
+
+    def get_availability(self, location_id: str, court_id: str, day: date) -> Availability:
+        return self._catalog.get_availability(location_id, court_id, day)
+
+    def _cached(self, key: tuple, load: Callable[[], list[tuple[str, str]]]) -> list[tuple[str, str]]:
+        if key not in self._cache:
+            self._cache[key] = load()
+        return self._cache[key]
+
+
 def collect_booking_request(
     catalog: Catalog, settings: RuntimeSettings, now: datetime, console: Console
 ) -> InteractiveResult | None:
-    """Ask the user for the booking target. Returns None if the user cancels at confirmation."""
+    """Offer the default booking first; on refusal ask every field. None if the user cancels."""
     prompts = _Prompts(console)
+    catalog = _CachedCatalog(catalog)
 
+    selection = _default_selection(catalog, settings, now)
+    if selection is not None:
+        _print_summary(console, selection, title="預設預約內容", account_label=_account_label(settings))
+        if prompts.ask("依此資訊進行預約？(Y/n)", "Y", _yes_no):
+            return _finish(selection, settings, prompts)
+        console.output("\n請重新輸入預約資訊（直接按 Enter 沿用預設值）。")
+    else:
+        console.output("無法載入預設的場館 / 種類，請手動選擇。")
+
+    selection = _ask_selection(catalog, settings, now, prompts)
+    _print_summary(console, selection, title="預約內容", account_label=_account_label(settings))
+    if not prompts.ask("確認開始？(Y/n)", "Y", _yes_no):
+        console.output("已取消。")
+        return None
+    return _finish(selection, settings, prompts)
+
+
+def _default_selection(catalog: Catalog, settings: RuntimeSettings, now: datetime) -> _Selection | None:
+    location = _find_option(catalog.list_locations(), DEFAULT_LOCATION_ID)
+    if location is None:
+        return None
+    category = _find_option(catalog.list_categories(location[0]), DEFAULT_CATEGORY_ID)
+    if category is None:
+        return None
+    courts = catalog.list_courts(location[0], category[0])
+    if not courts:
+        return None
+    target_date = _default_date(settings, now)
+    window = parse_time_window(DEFAULT_TIME_WINDOW)
+    already_open = _is_open(catalog, location[0], category[0], courts, target_date)
+    return _build_selection(
+        location,
+        category,
+        courts,
+        target_date,
+        window,
+        slot_count=min(DEFAULT_SLOT_COUNT, (window[1] - window[0]) // 60),
+        court_count=min(DEFAULT_COURT_COUNT, len(courts)),
+        run_immediately=already_open,
+        already_open=already_open,
+    )
+
+
+def _ask_selection(catalog: Catalog, settings: RuntimeSettings, now: datetime, prompts: _Prompts) -> _Selection:
+    console = prompts.console
     locations = catalog.list_locations()
     if not locations:
         raise RuntimeError("無法取得場館清單")
-    location_id, location_name = prompts.choose("場館", locations, _default_index(locations, DEFAULT_LOCATION_ID))
+    location = prompts.choose("場館", locations, _default_index(locations, DEFAULT_LOCATION_ID))
+    category_id, category_name, courts = _choose_category_with_courts(catalog, prompts, location[0])
 
-    category_id, category_name, courts = _choose_category_with_courts(catalog, prompts, location_id)
-
-    default_date = next_run_at(now, settings.schedule.run_at).date() + timedelta(days=DAYS_AFTER_RUN)
-    target_date = prompts.ask("日期 (YYYY-MM-DD)", default_date.isoformat(), _date_not_before(now.date()))
-    court_order = order_courts(location_id, category_id, courts)
-    already_open = is_open_for_booking(catalog, location_id, court_order[0], target_date) is True
+    target_date = prompts.ask(
+        "日期 (YYYY-MM-DD)", _default_date(settings, now).isoformat(), _date_not_before(now.date())
+    )
+    already_open = _is_open(catalog, location[0], category_id, courts, target_date)
     if already_open:
         console.output(f"{target_date.isoformat()} 目前已開放預約，確認後將立即嘗試預約。")
 
@@ -94,13 +179,34 @@ def collect_booking_request(
         [(False, f"等到 {settings.schedule.run_at.strftime('%H:%M')} 開放時執行"), (True, "立即執行")],
         0,
     )[0]
+    return _build_selection(
+        location,
+        (category_id, category_name),
+        courts,
+        target_date,
+        window,
+        slot_count,
+        court_count,
+        run_immediately,
+        already_open,
+    )
 
-    account = settings.account or _ask_account(prompts)
 
+def _build_selection(
+    location: tuple[str, str],
+    category: tuple[str, str],
+    courts: Sequence[tuple[str, str]],
+    target_date: date,
+    window: tuple[int, int],
+    slot_count: int,
+    court_count: int,
+    run_immediately: bool,
+    already_open: bool,
+) -> _Selection:
     duration = slot_count * 60
     target = TargetConfig(
-        location_id=location_id,
-        courts=court_order,
+        location_id=location[0],
+        courts=order_courts(location[0], category[0], courts),
         start_times=tuple(start_times_in_window(window[0], window[1], duration)),
         duration_minutes=duration,
         days_ahead=DAYS_AFTER_RUN,
@@ -109,20 +215,43 @@ def collect_booking_request(
         fallback_to_any_time=False,
         court_count=court_count,
     )
-    _print_summary(console, location_name, category_name, courts, target, window, run_immediately, already_open)
-    if not prompts.ask("確認開始？(Y/n)", "Y", _yes_no):
-        console.output("已取消。")
-        return None
+    return _Selection(location[1], category[1], courts, target, window, run_immediately, already_open)
 
+
+def _finish(selection: _Selection, settings: RuntimeSettings, prompts: _Prompts) -> InteractiveResult:
+    prompted = settings.account is None
+    account = settings.account or _ask_account(prompts)
     config = Config(
         account=account,
-        target=target,
+        target=selection.target,
         schedule=settings.schedule,
         retry=settings.retry,
         login=settings.login,
         request=settings.request,
     )
-    return InteractiveResult(config=config, run_immediately=run_immediately)
+    return InteractiveResult(config=config, run_immediately=selection.run_immediately, prompted_account=prompted)
+
+
+def _account_label(settings: RuntimeSettings) -> str | None:
+    if settings.account is None:
+        return None
+    source = "環境變數" if settings.account_source == "env" else "已記憶"
+    return f"{settings.account.username}（{source}）"
+
+
+def _default_date(settings: RuntimeSettings, now: datetime) -> date:
+    return next_run_at(now, settings.schedule.run_at).date() + timedelta(days=DAYS_AFTER_RUN)
+
+
+def _is_open(
+    catalog: Catalog, location_id: str, category_id: str, courts: Sequence[tuple[str, str]], day: date
+) -> bool:
+    first_court = order_courts(location_id, category_id, courts)[0]
+    return is_open_for_booking(catalog, location_id, first_court, day) is True
+
+
+def _find_option(options: Sequence[tuple[str, str]], preferred_id: str) -> tuple[str, str] | None:
+    return next((option for option in options if option[0].lower() == preferred_id.lower()), None)
 
 
 def order_courts(location_id: str, category_id: str, courts: Sequence[tuple[str, str]]) -> tuple[str, ...]:
@@ -151,7 +280,7 @@ def _choose_category_with_courts(
 
 
 def _ask_account(prompts: _Prompts) -> AccountConfig:
-    prompts.console.output("未在 config.toml 或環境變數找到帳號，請輸入：")
+    prompts.console.output("未在 config.toml 或環境變數找到帳號，請輸入（登入成功後會記憶至 config.toml）：")
     username = prompts.ask("帳號 (Email 或參賽編號)", None, _non_empty)
     while True:
         password = prompts.console.secret("密碼: ")
@@ -160,29 +289,26 @@ def _ask_account(prompts: _Prompts) -> AccountConfig:
         prompts.console.output("密碼不可空白。")
 
 
-def _print_summary(
-    console: Console,
-    location_name: str,
-    category_name: str,
-    courts: Sequence[tuple[str, str]],
-    target: TargetConfig,
-    window: tuple[int, int],
-    run_immediately: bool,
-    already_open: bool,
-) -> None:
-    court_names = dict(courts)
+def _print_summary(console: Console, selection: _Selection, title: str, account_label: str | None) -> None:
+    target, window = selection.target, selection.window
+    court_names = dict(selection.courts)
     blocks = ", ".join(f"{format_hhmm(s)}-{format_hhmm(s + target.duration_minutes)}" for s in target.start_times)
     console.output("")
-    console.output("===== 預約內容 =====")
-    console.output(f"場館：{location_name}")
-    console.output(f"種類：{category_name}")
+    console.output(f"===== {title} =====")
+    console.output(f"場館：{selection.location_name}")
+    console.output(f"種類：{selection.category_name}")
     console.output(f"日期：{target.date.isoformat()}")
     console.output(f"時間範圍：{format_hhmm(window[0])}-{format_hhmm(window[1])}，連續 {target.duration_minutes // 60} 小時")
     console.output(f"嘗試順序：{blocks}")
     console.output(f"場地數：{target.court_count} 面")
     console.output(f"場地查詢順序：{' → '.join(court_names[c] for c in target.courts)}")
-    timing = "立即執行（日期已開放預約）" if already_open else ("立即執行" if run_immediately else "等到開放時間")
+    if selection.already_open:
+        timing = "立即執行（日期已開放預約）"
+    else:
+        timing = "立即執行" if selection.run_immediately else "等到開放時間"
     console.output(f"執行時機：{timing}")
+    if account_label:
+        console.output(f"帳號：{account_label}")
     console.output("====================")
 
 

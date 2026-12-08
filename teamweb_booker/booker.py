@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Mapping, Protocol, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 
 import requests
 
@@ -104,7 +104,10 @@ class Booker:
         clock: Clock,
         rng: RandomSource,
         dry_run: bool = False,
+        on_login_success: Callable[[], None] | None = None,
     ) -> None:
+        self.on_login_success = on_login_success  # invoked once, after the first successful login
+        self._login_reported = False
         self._client = client
         self._solver = solver
         self._config = config
@@ -165,6 +168,7 @@ class Booker:
 
             if result.success:
                 logger.info("Login succeeded")
+                self._report_login_success()
                 return
             if result.message not in RETRYABLE_LOGIN_MESSAGES:
                 raise LoginFailedError(f"Login rejected: {result.message}")
@@ -172,6 +176,15 @@ class Booker:
             if attempt < attempts:
                 self._clock.sleep(self._config.login.retry_delay_seconds)
         raise LoginFailedError(f"Login failed after {attempts} attempts")
+
+    def _report_login_success(self) -> None:
+        if self._login_reported or self.on_login_success is None:
+            return
+        self._login_reported = True
+        try:
+            self.on_login_success()
+        except Exception as exc:  # a failing side effect must never abort the booking
+            logger.warning("Login success callback failed: %s", exc)
 
     def _prefetch_form(self, day: date) -> None:
         start = self._target.start_times[0]

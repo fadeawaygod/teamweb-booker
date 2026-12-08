@@ -152,3 +152,17 @@ def test_given_target_date_not_open_or_unknown_when_deciding_run_time_then_next_
 
     assert decide_run_at(now, time(6, 0), run_immediately=False, date_open=False) == expected
     assert decide_run_at(now, time(6, 0), run_immediately=False, date_open=None) == expected
+
+
+def test_when_account_saver_called_then_credentials_written_to_config(tmp_path):
+    import tomllib
+
+    from teamweb_booker.cli import make_account_saver
+    from teamweb_booker.config import AccountConfig
+
+    config = tmp_path / "config.toml"
+    saver = make_account_saver(config, tmp_path / "missing.example.toml", AccountConfig("u", "p"))
+
+    saver()
+
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["account"] == {"username": "u", "password": "p"}

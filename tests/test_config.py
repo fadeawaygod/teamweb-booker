@@ -188,3 +188,19 @@ def test_invalid_login_jitter_is_rejected(tmp_path, value):
     path = write(tmp_path, VALID + f"\n[schedule]\nlogin_jitter_max_seconds = {value}\n")
     with pytest.raises(ConfigError, match="schedule.login_jitter_max_seconds"):
         load_config(path, env={})
+
+
+def test_given_account_in_file_when_loading_runtime_settings_then_source_is_config(tmp_path):
+    settings = load_runtime_settings(write(tmp_path, '[account]\nusername = "u"\npassword = "p"\n'), env={})
+
+    assert settings.account_source == "config"
+
+
+def test_given_account_in_env_when_loading_runtime_settings_then_source_is_env(tmp_path):
+    env = {"TEAMWEB_USERNAME": "e", "TEAMWEB_PASSWORD": "x"}
+
+    assert load_runtime_settings(tmp_path / "nope.toml", env=env).account_source == "env"
+
+
+def test_given_no_account_when_loading_runtime_settings_then_source_is_none(tmp_path):
+    assert load_runtime_settings(tmp_path / "nope.toml", env={}).account_source is None

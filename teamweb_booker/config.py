@@ -90,6 +90,7 @@ class RuntimeSettings:
     retry: RetryConfig
     login: LoginConfig
     request: RequestConfig
+    account_source: str | None = None  # "env", "config" or None when no account is configured
 
 
 def load_config(path: Path | str, env: Mapping[str, str]) -> Config:
@@ -117,11 +118,18 @@ def load_runtime_settings(path: Path | str, env: Mapping[str, str]) -> RuntimeSe
         account = None
     return RuntimeSettings(
         account=account,
+        account_source=_account_source(account, env),
         schedule=_parse_schedule(raw.get("schedule", {})),
         retry=_parse_retry(raw.get("retry", {})),
         login=_parse_login(raw.get("login", {})),
         request=_parse_request(raw.get("request", {})),
     )
+
+
+def _account_source(account: AccountConfig | None, env: Mapping[str, str]) -> str | None:
+    if account is None:
+        return None
+    return "env" if env.get(ENV_USERNAME) else "config"
 
 
 def _read_toml(path: Path) -> dict[str, Any]:
