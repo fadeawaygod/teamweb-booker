@@ -12,6 +12,8 @@ jobs:
         python: ['3.12', '3.15']
     env:
       OPENBLAS_NUM_THREADS: '2'
+      # This repository uses SHA-256 objects; checkout initializes a fresh repository.
+      GIT_DEFAULT_HASH: sha256
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
