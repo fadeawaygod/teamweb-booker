@@ -44,6 +44,9 @@ REM 依 config.toml 排程預約
 teamweb-booker.exe book
 ```
 
+互動模式結束時（成功、失敗或取消）會等待按任意鍵再關閉視窗，方便查看結果與錯誤。
+帶有 `book`、`setup` 等參數或輸入已重新導向時不等待，因此不影響工作排程器。
+
 免安裝版包含 Python、依賴、OCR 模型及設定範例。帳號與預約設定保存在 EXE 旁的 `config.toml`，執行紀錄存入同處的 `booking.log`。
 更新版本時保留自己的 `config.toml`，以新版本取代其他檔案。
 Windows 工作排程器的程式改填 EXE 完整路徑，引數填 `book`。

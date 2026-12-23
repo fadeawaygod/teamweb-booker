@@ -8,7 +8,7 @@
 """
 import sys
 
-from teamweb_booker.cli import main
+from teamweb_booker.entrypoint import run
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())
