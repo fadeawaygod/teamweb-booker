@@ -25,7 +25,33 @@
 
 ---
 
-## 安裝（Windows）
+## Windows 免安裝版（不需 Python）
+
+開啟 GitHub 的 **Actions → Windows EXE**，選擇最新成功的執行紀錄，在 **Artifacts** 下載 `teamweb-booker-windows-x64`。
+請將 ZIP 的所有內容解壓縮到可寫入的資料夾，保留 `_internal`，不要只複製 EXE。
+
+```bat
+REM 建立設定檔，保留已有設定
+teamweb-booker.exe setup
+
+REM 檢查本機 OCR，不登入或預約
+teamweb-booker.exe doctor
+
+REM 互動模式；也可以直接雙擊 EXE
+teamweb-booker.exe
+
+REM 依 config.toml 排程預約
+teamweb-booker.exe book
+```
+
+免安裝版包含 Python、依賴、OCR 模型及設定範例。帳號與預約設定保存在 EXE 旁的 `config.toml`，執行紀錄存入同處的 `booking.log`。
+更新版本時保留自己的 `config.toml`，以新版本取代其他檔案。
+Windows 工作排程器的程式改填 EXE 完整路徑，引數填 `book`。
+
+推送 `main`、推送 `v*` 標籤或手動執行 workflow 都會建置 Windows x64 免安裝版。
+只有通過測試及 EXE 實際 OCR 檢查的產物才會上傳；Artifacts 保留 90 天。
+
+## 從原始碼安裝（Windows）
 
 需求：Python **3.11～3.15（64 位元）**。以下以 Python 3.15 為例。
 OCR 使用 ONNX 內建的 ReferenceEvaluator，無需安裝 `ddddocr`、`onnxruntime` 或額外的 Python 版本。
@@ -307,6 +333,9 @@ LID=TMHK&CategoryID=Badminton&redirectFromFilter=true
 ---
 
 ## 開發
+
+在 Windows 上可使用 `python -m pip install -r requirements-build.txt` 及 `python scripts/build_windows.py` 建置免安裝版。
+產物為 `dist/teamweb-booker-windows-x64.zip`；`python scripts/check_windows_bundle.py` 會測試解壓後的 EXE。
 
 ```bash
 python -m venv .venv

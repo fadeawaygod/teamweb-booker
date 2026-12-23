@@ -19,7 +19,7 @@ from teamweb_booker.models import BookingOutcome, OutcomeStatus
 
 @pytest.fixture(autouse=True)
 def prepare_model(monkeypatch):
-    prepare = Mock(side_effect=lambda path: path)
+    prepare = Mock(side_effect=lambda path=None: path)
     monkeypatch.setattr("teamweb_booker.ocr_model.ensure_model", prepare)
     return prepare
 
@@ -94,6 +94,29 @@ def test_given_pip_failure_when_running_setup_then_failed_exit_code(tmp_path, pr
     assert run_setup(tmp_path, runner=lambda cmd: 1) == EXIT_FAILED
     assert not (tmp_path / "config.toml").exists()
     prepare_model.assert_not_called()
+
+
+def test_portable_setup_never_executes_pip_or_overwrites_credentials(tmp_path, monkeypatch, prepare_model):
+    from teamweb_booker import cli
+
+    monkeypatch.setattr(cli.sys, "frozen", True, raising=False)
+    (tmp_path / "config.toml").write_text("saved credentials", encoding="utf-8")
+    runner = Mock(side_effect=AssertionError("Portable setup must not run pip"))
+    assert run_setup(tmp_path, runner=runner) == EXIT_SUCCESS
+    runner.assert_not_called()
+    prepare_model.assert_called_once()
+    assert (tmp_path / "config.toml").read_text() == "saved credentials"
+
+
+@pytest.mark.parametrize("recognized, expected", [("Ab12", EXIT_SUCCESS), ("wrong", EXIT_FAILED)])
+def test_doctor_checks_ocr_without_booking(monkeypatch, recognized, expected):
+    from teamweb_booker import cli
+
+    solver = Mock()
+    solver.solve.return_value = recognized
+    monkeypatch.setattr("teamweb_booker.captcha.OcrCaptchaSolver", lambda: solver)
+    assert cli.main(["doctor"]) == expected
+    solver.solve.assert_called_once()
 
 
 def test_model_download_failure_makes_setup_fail_with_actionable_message(tmp_path, prepare_model, capsys):

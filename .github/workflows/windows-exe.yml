@@ -1,0 +1,36 @@
+name: Windows EXE
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      GIT_DEFAULT_HASH: sha256
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-build.txt -r requirements-dev.txt
+      - run: python main.py setup
+      - run: python -m pytest -q
+      - run: python scripts/build_windows.py
+      - run: python scripts/check_windows_bundle.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teamweb-booker-windows-x64
+          path: dist/teamweb-booker/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90

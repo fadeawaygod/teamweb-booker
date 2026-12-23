@@ -24,16 +24,17 @@ from typing import Callable, Sequence
 
 from .config import AccountConfig, Config, ConfigError, load_config, load_runtime_settings
 from .models import BookingOutcome, OutcomeStatus
+from .paths import application_root
 
 EXIT_SUCCESS = 0
 EXIT_FAILED = 1
 EXIT_PARTIAL = 2
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = application_root()
 DEFAULT_CONFIG = PROJECT_ROOT / "config.toml"
 EXAMPLE_CONFIG = PROJECT_ROOT / "config.example.toml"
 DEFAULT_LOG_FILE = PROJECT_ROOT / "booking.log"
-COMMANDS = {"book", "courts", "setup"}
+COMMANDS = {"book", "courts", "setup", "doctor"}
 
 logger = logging.getLogger("teamweb_booker")
 
@@ -49,6 +50,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("setup", help="install dependencies and create config.toml from the example")
+    sub.add_parser("doctor", help="verify OCR locally without logging in or booking")
 
     book = sub.add_parser("book", parents=[common], help="book courts (default command)")
     book.add_argument("--config", default=str(DEFAULT_CONFIG), help="config file (default: config.toml)")
@@ -102,6 +104,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "setup":
         return run_setup(PROJECT_ROOT)
+    if args.command == "doctor":
+        return _run_guarded(_check_ocr)
 
     _setup_logging(args.log_file, args.verbose)
     try:
@@ -120,16 +124,20 @@ def run_setup(root: Path, runner: CommandRunner | None = None) -> int:
     """Install dependencies, prepare the OCR model, and create config.toml if missing."""
     runner = runner or _run_command
     requirements = root / "requirements.txt"
-    print(f"Installing dependencies from {requirements} ...")
-    if runner([sys.executable, "-m", "pip", "install", "-r", str(requirements)]) != 0:
-        print("Dependency installation failed.", file=sys.stderr)
-        return EXIT_FAILED
+    if not getattr(sys, "frozen", False):
+        print(f"Installing dependencies from {requirements} ...")
+        if runner([sys.executable, "-m", "pip", "install", "-r", str(requirements)]) != 0:
+            print("Dependency installation failed.", file=sys.stderr)
+            return EXIT_FAILED
 
     from .ocr_model import ensure_model
 
     print("Preparing OCR model (about 52 MiB on first download) ...")
     try:
-        ensure_model(root / ".models" / "ddddocr-common.onnx")
+        if getattr(sys, "frozen", False):
+            ensure_model()
+        else:
+            ensure_model(root / ".models" / "ddddocr-common.onnx")
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_FAILED
@@ -141,6 +149,17 @@ def run_setup(root: Path, runner: CommandRunner | None = None) -> int:
         shutil.copyfile(example, config)
         print(f"Created {config}. Edit it before running.")
     print("Setup done.")
+    return EXIT_SUCCESS
+
+
+def _check_ocr() -> int:
+    from .captcha import OcrCaptchaSolver
+
+    image = Path(__file__).with_name("data") / "ocr-test.png"
+    result = OcrCaptchaSolver().solve(image.read_bytes())
+    if result != "Ab12":
+        raise RuntimeError(f"OCR self-test failed: expected Ab12, got {result!r}")
+    print("OCR self-test passed. No login or booking requests were sent.")
     return EXIT_SUCCESS
 
 
