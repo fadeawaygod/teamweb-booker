@@ -1,4 +1,5 @@
 from datetime import date
+from io import BytesIO, TextIOWrapper
 from unittest.mock import Mock
 
 import pytest
@@ -33,6 +34,20 @@ def test_given_no_subcommand_when_parsing_then_defaults_to_book():
     assert args.now is False
     assert args.dry_run is False
     assert args.date is None
+
+
+def test_windows_redirected_output_supports_chinese_paths(monkeypatch):
+    from teamweb_booker import cli
+
+    buffer = BytesIO()
+    stream = TextIOWrapper(buffer, encoding="cp1252")
+    monkeypatch.setattr(cli.sys, "platform", "win32")
+    monkeypatch.setattr(cli.sys, "stdout", stream)
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    stream.write("免安裝 version")
+    stream.flush()
+    assert buffer.getvalue().decode("utf-8").endswith("免安裝 version")
 
 
 def test_given_book_options_when_parsing_then_values_are_set():

@@ -46,7 +46,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     common.add_argument("--log-file", default=str(DEFAULT_LOG_FILE), help="log file path ('' to disable)")
     common.add_argument("-v", "--verbose", action="store_true", help="enable debug logging")
 
-    parser = argparse.ArgumentParser(prog="main.py", description="Auto booking for teamweb.sporetrofit.com")
+    program = Path(sys.executable).name if getattr(sys, "frozen", False) else "main.py"
+    parser = argparse.ArgumentParser(prog=program, description="Auto booking for teamweb.sporetrofit.com")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("setup", help="install dependencies and create config.toml from the example")
@@ -97,6 +98,11 @@ def decide_run_at(now: datetime, run_at: time, run_immediately: bool, date_open:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Windows redirects can select encodings that cannot represent Chinese paths.
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8")
     argv = sys.argv[1:] if argv is None else list(argv)
     if wants_interactive(argv):
         return _run_interactive()
