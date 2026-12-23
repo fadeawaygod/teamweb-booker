@@ -80,6 +80,7 @@ def test_given_scheduled_run_when_booking_then_login_prefetch_and_first_attempt_
     rng.uniform.assert_called_once_with(0.0, 20.0)
     assert form_at == RUN_AT - timedelta(seconds=20)
     assert first_query_at == RUN_AT  # transport owns request pacing
+    assert next(e[1] for e in client.events if e[0] == "skip_delay") == RUN_AT
 
 
 @pytest.mark.parametrize("offset", [-30, 5])
@@ -105,6 +106,7 @@ def test_immediate_booking_does_not_sample_login_jitter_or_wait_for_schedule():
     assert outcome.status is OutcomeStatus.SUCCESS
     assert next(e[1] for e in client.events if e[0] == "login") == RUN_AT
     rng.uniform.assert_not_called()
+    assert not any(e[0] == "skip_delay" for e in client.events)
 
 
 def test_given_no_explicit_date_when_booking_then_target_is_run_date_plus_days_ahead():

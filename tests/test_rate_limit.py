@@ -27,6 +27,39 @@ def make_client(clock, **overrides):
 
 
 @responses.activate
+def test_opening_request_skips_random_delay_once_then_restores_normal_pacing(clock):
+    responses.post(API, json=availability_payload([]))
+    client = make_client(clock)
+    client.get_availability("TMHK", SLOT.court_id, DAY)
+    clock.sleep(20)
+    opening = clock.monotonic()
+
+    client.skip_next_request_delay()
+    client.get_availability("TMHK", SLOT.court_id, DAY)
+    assert clock.monotonic() == opening
+    clock.sleep(2)
+    client.get_availability("TMHK", SLOT.court_id, DAY)
+    assert clock.monotonic() == pytest.approx(opening + 2.1)
+
+
+@pytest.mark.parametrize("limited, expected", [(False, 1.2), (True, 4.1)])
+@responses.activate
+def test_opening_delay_exemption_preserves_interval_and_cooldown(clock, limited, expected):
+    client = make_client(clock, rate_limit_max_retries=0)
+    if limited:
+        responses.post(API, status=429)
+        with pytest.raises(ApiError):
+            client.get_availability("TMHK", SLOT.court_id, DAY)
+    else:
+        responses.post(API, json=availability_payload([]))
+        client.get_availability("TMHK", SLOT.court_id, DAY)
+    responses.get(f"{BASE}/", body="")
+    client.skip_next_request_delay()
+    client.list_locations()
+    assert clock.monotonic() == pytest.approx(expected)
+
+
+@responses.activate
 def test_all_endpoints_share_start_interval_including_captcha_and_login(clock):
     starts = []
 

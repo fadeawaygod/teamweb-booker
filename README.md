@@ -15,7 +15,7 @@
 - 於指定時間（預設 06:00）準時送出預約，失敗時每次等待 `1 秒 + random(0.2~0.8) 秒` 重試，最多重試 3 次
 - 一次預約連續多個時段（預設 2 小時），優先同一場地；不行時可跨場地拼湊
 - **逐一查詢場地**（預設 C → D → B → A），查到有完整連續時段就立即預約，不再查其他場地
-- 所有 HTTP 請求共用限速：請求起點至少間隔 1.1 秒，每次請求前另有 100～500ms 隨機等待（兩者取較晚時間，包含第一個請求）
+- 所有 HTTP 請求共用限速：請求起點至少間隔 1.1 秒，每次請求前另有 100～500ms 隨機等待（兩者取較晚時間）；排程到點後的首個請求省略隨機等待
 - 遇到 HTTP 429 或網站限流訊息時，自動指數退避重試，並遵守 `Retry-After`
 - 只訂到部分時段時，自動找其他場地補齊缺口（必要時才再查詢其他場地）
 - 圖形驗證碼以 [ddddocr](https://github.com/sml2h3/ddddocr) 模型搭配 ONNX ReferenceEvaluator 自動辨識，不依賴 `onnxruntime`
@@ -198,7 +198,7 @@ python main.py book --help
 | `retry` | `max_retries` | `3` | 第一次之後的重試次數 |
 | | `interval_seconds` | `1.0` | 重試基本間隔 |
 | | `jitter_min_seconds` / `jitter_max_seconds` | `0.2` / `0.8` | 重試的隨機延遲範圍 |
-| `request` | `delay_min_seconds` / `delay_max_seconds` | `0.1` / `0.5` | 所有 HTTP 請求前的隨機等待（包含第一個請求） |
+| `request` | `delay_min_seconds` / `delay_max_seconds` | `0.1` / `0.5` | HTTP 請求前的隨機等待；排程到點後的首個請求省略 |
 | | `min_interval_seconds` | `1.1` | 相鄰請求起點的最短間隔；回應時間計入此間隔 |
 | | `rate_limit_max_retries` | `3` | 每個 HTTP 請求遇限流後的重試次數；`0` 表示不在 HTTP 層重試 |
 | | `backoff_initial_seconds` / `backoff_max_seconds` | `4.0` / `30.0` | 限流後指數退避的初始值與上限；初始值須大於 0 且不超過上限 |
@@ -227,7 +227,8 @@ python main.py book --help
 每次嘗試失敗後，等待 `interval_seconds + random(jitter_min, jitter_max)` 秒重試，最多重試 `max_retries` 次。
 所有 HTTP 請求（包含場館清單、驗證碼、登入、取 token、查詢、預檢、送單）都由同一 client 管理間隔。
 送出前同時滿足「從本次呼叫起算的隨機等待」、「距上次請求起點至少 `min_interval_seconds`」及「限流冷卻結束」，取三者最晚時間，不重複累加等待。
-例如上個請求已耗時 2 秒，就不再額外等待 1.1 秒，只需隨機等待；06:00 的第一個請求也保留隨機等待。
+例如上個請求已耗時 2 秒，就不再額外等待 1.1 秒，只需隨機等待。
+排程到點後的首個請求不加入隨機等待，但仍遵守最小請求間隔與限流冷卻；後續請求及重試恢復一般等待。
 間隔與冷卻使用單調時鐘，不受系統校時影響。
 
 遇到 HTTP 429，或失敗 JSON 回應含 `請登入以獲得更佳體驗` 時，重送同一請求，預設等待 4、8、16 秒，最多重試 3 次。
@@ -325,7 +326,7 @@ LID=TMHK&CategoryID=Badminton&redirectFromFilter=true
 ## 待辦 / 已知限制
 
 - [x] 逐一查詢場地、查到即訂，減少 06:00 的請求數
-- [x] 每個請求前加入隨機間隔（100～500ms，包含第一個請求）
+- [x] 請求前加入隨機間隔（100～500ms）；排程到點後的首個請求省略
 - [x] 統一 HTTP 限速與限流退避：預設起點間隔至少 1.1 秒，限流後指數退避並遵守 `Retry-After`；可用 `request` 設定調整
 - [ ] `checkAllowBooking` 是否可省略（可減少一半請求數），需以真實帳號驗證
 - [ ] 登入後的頻率限制是否放寬，需以真實帳號驗證

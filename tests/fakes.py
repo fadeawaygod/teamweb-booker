@@ -46,6 +46,9 @@ class FakeClient:
     events: list[tuple] = field(default_factory=list)
     _query_counts: dict[str, int] = field(default_factory=dict)
 
+    def skip_next_request_delay(self) -> None:
+        self.events.append(("skip_delay", self.clock.now()))
+
     def fetch_captcha(self) -> bytes:
         self.events.append(("captcha", self.clock.now()))
         return b"png"

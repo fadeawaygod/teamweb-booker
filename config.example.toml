@@ -38,6 +38,7 @@ jitter_max_seconds = 0.8
 
 [request]
 # Shared by all HTTP requests (including login, captcha, queries and reservations).
+# The first scheduled booking request skips the random pause, but retains rate limits.
 # Wait until all three conditions are satisfied: random pause since the last
 # response, minimum interval since the last request start, and rate-limit cooldown.
 delay_min_seconds = 0.1

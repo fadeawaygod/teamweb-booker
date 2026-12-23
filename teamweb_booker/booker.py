@@ -40,6 +40,7 @@ class LoginFailedError(RuntimeError):
 
 
 class BookingClient(Protocol):
+    def skip_next_request_delay(self) -> None: ...
     def fetch_captcha(self) -> bytes: ...
     def login(self, username: str, password: str, captcha_code: str) -> LoginResult: ...
     def fetch_reserve_form(self, location_id: str, slot: Slot, day: date) -> ReserveForm: ...
@@ -144,6 +145,8 @@ class Booker:
         start_at = self._form_ready_at if run_at is None else max(run_at, self._form_ready_at)
         logger.info("Booking starts at %s", start_at)
         wait_until(self._clock, start_at)
+        if run_at is not None:
+            self._client.skip_next_request_delay()
         return self._book_with_retries(day)
 
     # ---- preparation ----------------------------------------------------

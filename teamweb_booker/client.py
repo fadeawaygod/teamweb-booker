@@ -109,6 +109,11 @@ class TeamwebClient:
         self._rng = rng or random.SystemRandom()
         self._last_request_at: float | None = None
         self._cooldown_until = 0.0
+        self._skip_next_delay = False
+
+    def skip_next_request_delay(self) -> None:
+        """Omit one random pause, while preserving request intervals and rate-limit cooldowns."""
+        self._skip_next_delay = True
 
     # ---- authentication -------------------------------------------------
 
@@ -306,8 +311,10 @@ class TeamwebClient:
 
     def _wait_before_request(self) -> None:
         policy = self._request_config
+        delay = 0.0 if self._skip_next_delay else self._rng.uniform(policy.delay_min_seconds, policy.delay_max_seconds)
+        self._skip_next_delay = False
         ready_at = max(
-            self._clock.monotonic() + self._rng.uniform(policy.delay_min_seconds, policy.delay_max_seconds),
+            self._clock.monotonic() + delay,
             self._cooldown_until,
         )
         if self._last_request_at is not None:
