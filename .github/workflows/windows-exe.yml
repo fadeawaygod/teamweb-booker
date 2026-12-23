@@ -30,7 +30,47 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: teamweb-booker-windows-x64
-          path: dist/teamweb-booker/
-          include-hidden-files: true
+          path: dist/teamweb-booker-windows-x64.zip
           if-no-files-found: error
           retention-days: 90
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: windows-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: teamweb-booker-windows-x64
+          path: release
+      - name: Publish public download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_id) }}
+        run: |
+          set -euo pipefail
+          # An older build must not replace a newer main download.
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            current=$(gh api "repos/$GH_REPO/commits/main" --jq '.sha')
+            if [[ "$current" != "$GITHUB_SHA" ]]; then
+              echo "Skipped release because main has a newer commit." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          archive="release/teamweb-booker-windows-x64.zip"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$archive" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$archive" --draft \
+              --target "$GITHUB_SHA" --title "Windows EXE $RELEASE_TAG" \
+              --notes "Windows x64 portable build. Extract all files, then run teamweb-booker.exe. Python and the OCR model are included. Commit: $GITHUB_SHA."
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --latest
+          echo "Download: https://github.com/$GH_REPO/releases/latest/download/teamweb-booker-windows-x64.zip" >> "$GITHUB_STEP_SUMMARY"

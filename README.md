@@ -27,7 +27,8 @@
 
 ## Windows 免安裝版（不需 Python）
 
-開啟 GitHub 的 **Actions → Windows EXE**，選擇最新成功的執行紀錄，在 **Artifacts** 下載 `teamweb-booker-windows-x64`。
+[下載最新版 Windows 免安裝 ZIP](https://github.com/fadeawaygod/teamweb-booker/releases/latest/download/teamweb-booker-windows-x64.zip)，**不需登入 GitHub**。
+也可以在 [Releases 頁面](https://github.com/fadeawaygod/teamweb-booker/releases) 下載歷史版本。
 請將 ZIP 的所有內容解壓縮到可寫入的資料夾，保留 `_internal`，不要只複製 EXE。
 
 ```bat
@@ -52,7 +53,9 @@ teamweb-booker.exe book
 Windows 工作排程器的程式改填 EXE 完整路徑，引數填 `book`。
 
 推送 `main`、推送 `v*` 標籤或手動執行 workflow 都會建置 Windows x64 免安裝版。
-只有通過測試及 EXE 實際 OCR 檢查的產物才會上傳；Artifacts 保留 90 天。
+只有通過測試及 EXE 實際 OCR 檢查的產物才會發布到公開 GitHub Releases。
+`main` 的每次建置使用獨立的 `build-<run_id>` 版本；`v*` 標籤使用該標籤作為版本。
+最新版的下載網址固定不變。較舊的 `main` 建置不會取代新版本；Actions 產物另保留 90 天作為備份。
 
 ## 從原始碼安裝（Windows）
 
